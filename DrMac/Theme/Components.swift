@@ -248,7 +248,7 @@ struct ThreatRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if pending {
-                TagPill(text: state.settings.autoQuarantine ? "Quarantined when done" : "Decide when done",
+                TagPill(text: state.settings.autoQuarantine ? "Dealt with at the end" : "Decide at the end",
                         fill: AppColors.butter)
             } else {
                 actions

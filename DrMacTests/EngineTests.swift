@@ -11,6 +11,45 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(Verdict.parse(""), .error("No answer from the scanner"))
     }
 
+    /// Privacy blocks are counted apart from real failures, so a dead scanner
+    /// is never passed off as "macOS kept these files private"
+    func testErrorsAreClassified() {
+        XCTAssertTrue(Verdict.isPrivacyBlock("Can't open file or directory"))
+        XCTAssertTrue(Verdict.isPrivacyBlock("File path check failure: Operation not permitted."))
+        XCTAssertTrue(Verdict.isPrivacyBlock("Access denied."))
+        XCTAssertFalse(Verdict.isPrivacyBlock("File path check failure: No such file or directory."))
+        XCTAssertFalse(Verdict.isPrivacyBlock(ScannerError.notResponding.errorDescription!))
+
+        let counter = ScanCounter()
+        counter.finished("/a", size: 1, verdict: .clean)
+        counter.finished("/b", size: 1, verdict: Verdict.parse("/b: Can't open file or directory ERROR"))
+        counter.finished("/c", size: 1, verdict: .error(ScannerError.notResponding.errorDescription!))
+        counter.finished("/d", size: 1, verdict: Verdict.parse("/d: Eicar-Test-Signature FOUND"))
+        let snap = counter.snapshot
+        XCTAssertEqual(snap.files, 4)
+        XCTAssertEqual(snap.privateFiles, 1)
+        XCTAssertEqual(snap.errors, 1)
+        XCTAssertEqual(snap.threats.count, 1)
+
+        XCTAssertFalse(counter.didScannerFail)
+        counter.scannerFailed()
+        XCTAssertTrue(counter.didScannerFail)
+        XCTAssertTrue(counter.isCancelled)
+    }
+
+    /// History saved before privateFiles/scannerFailed existed still loads
+    func testOldHistoryStillDecodes() throws {
+        let old = """
+        [{"id":"BDC8C9C7-9642-4770-84FB-BDEEEBF77D7C","kind":"full","scheduled":false,"started":"2026-11-28T13:23:03Z",
+          "finished":"2026-11-28T13:32:23Z","files":10,"bytes":20,"threats":[],"errors":2,"denied":1,"cancelled":false}]
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let records = try decoder.decode([ScanRecord].self, from: Data(old.utf8))
+        XCTAssertEqual(records.first?.privateFiles, nil)
+        XCTAssertEqual(records.first?.incomplete, true)
+    }
+
     func testDefinitionsHeader() throws {
         let db = try XCTUnwrap(DefinitionsInfo.parse(
             header: "ClamAV-VDB:25 Nov 2026 06-26 +0000:28194:355842:90:169109a1710abb698ce8bdd0e292576e:sig:svc.clamav-publisher:1764051959   ",
@@ -71,6 +110,27 @@ final class ParsingTests: XCTestCase {
         XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/.DS_Store", ignoring: []))
         XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/q/file.pdf", ignoring: ["/Users/x/Downloads/q"]))
         XCTAssertTrue(FolderWatcher.isWorthScanning("/Users/x/Downloads/report.pdf", ignoring: []))
+        // Hidden files are checked (malware hides droppers that way); Finder's own aren't
+        XCTAssertTrue(FolderWatcher.isWorthScanning("/Users/x/Downloads/.agent", ignoring: []))
+        XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/._report.pdf", ignoring: []))
+    }
+
+    func testOverLimitIsTooBigNotAThreat() {
+        XCTAssertEqual(Verdict.parse("/a/big.dmg: Heuristics.Limits.Exceeded.MaxFileSize FOUND"), .tooBig)
+        XCTAssertEqual(Verdict.parse("/a/x.zip: Heuristics.Limits.Exceeded.MaxScanSize FOUND"), .tooBig)
+        XCTAssertEqual(Verdict.parse("/a/e.com: Eicar-Test-Signature FOUND"), .infected(signature: "Eicar-Test-Signature"))
+    }
+
+    func testLinkedRootIsFollowed() throws {
+        let root = try tempFolder()
+        let real = root.appendingPathComponent("real")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try "a".write(to: real.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        let link = root.appendingPathComponent("Downloads")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        var seen = 0
+        FileWalker().walk([link.path]) { _, _ in seen += 1; return true }
+        XCTAssertEqual(seen, 1)
     }
 
     func testQuarantineRoundTrip() throws {
@@ -79,7 +139,9 @@ final class ParsingTests: XCTestCase {
         let original = root.appendingPathComponent("bad.bin")
         try "payload".write(to: original, atomically: true, encoding: .utf8)
 
+        chmod(original.path, 0o750)
         let item = try store.add(path: original.path, signature: "Test.Sig")
+        XCTAssertEqual(item.mode, 0o750)
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
         XCTAssertEqual(store.list().map(\.id), [item.id])
         XCTAssertEqual(item.sha256.count, 64)
@@ -89,6 +151,9 @@ final class ParsingTests: XCTestCase {
         let back = try store.restore(item)
         XCTAssertTrue(back.hasSuffix("bad (restored).bin"))
         XCTAssertEqual(try String(contentsOfFile: back, encoding: .utf8), "payload")
+        // Its permissions come back with it
+        let mode = (try FileManager.default.attributesOfItem(atPath: back)[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(mode, 0o750)
         XCTAssertTrue(store.list().isEmpty)
 
         let again = try store.add(path: back, signature: "Test.Sig")

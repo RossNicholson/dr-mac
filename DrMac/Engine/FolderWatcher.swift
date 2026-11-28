@@ -61,19 +61,41 @@ final class FolderWatcher: @unchecked Sendable {
         }
     }
 
+    /// Most files a folder that appears in one go (unzipped, moved or AirDropped
+    /// in) adds to the queue; a bigger one is left to a scan
+    static let folderLimit = 5000
+
     /// Runs on `queue`
     private func noticed(_ path: String, flags: FSEventStreamEventFlags) {
-        let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
-        let changed = flags & UInt32(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemModified
-                                     | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemInodeMetaMod) != 0
-        guard isFile, changed, Self.isWorthScanning(path, ignoring: ignore) else { return }
+        let has = { (flag: Int) in flags & UInt32(flag) != 0 }
+        // Events were lost (a burst on a busy disk): look through that folder
+        let lost = has(kFSEventStreamEventFlagMustScanSubDirs) || has(kFSEventStreamEventFlagUserDropped)
+            || has(kFSEventStreamEventFlagKernelDropped)
+        let arrived = has(kFSEventStreamEventFlagItemCreated) || has(kFSEventStreamEventFlagItemRenamed)
+        if lost || (has(kFSEventStreamEventFlagItemIsDir) && arrived) {
+            // A whole folder arrived at once: its files get no events of their own
+            var found = 0
+            FileWalker(skip: ignore).walk([path]) { file, _ in
+                if Self.isWorthScanning(file, ignoring: ignore) {
+                    pending[file] = (size: -1, seen: Date())
+                    found += 1
+                }
+                return found < Self.folderLimit
+            }
+            if found > 0 { armTimer() }
+            return
+        }
+        let changed = arrived || has(kFSEventStreamEventFlagItemModified) || has(kFSEventStreamEventFlagItemInodeMetaMod)
+        guard has(kFSEventStreamEventFlagItemIsFile), changed, Self.isWorthScanning(path, ignoring: ignore) else { return }
         pending[path] = (size: -1, seen: Date())
         armTimer()
     }
 
     static func isWorthScanning(_ path: String, ignoring ignore: [String]) -> Bool {
         let name = (path as NSString).lastPathComponent
-        if name.hasPrefix(".") { return false }            // .DS_Store, ._ files, editors' temp files
+        // Finder's bookkeeping. Other hidden files are checked: malware likes
+        // to hide its droppers behind a leading dot.
+        if name == ".DS_Store" || name == ".localized" || name.hasPrefix("._") { return false }
         let ext = (path as NSString).pathExtension.lowercased()
         if partialExtensions.contains(ext) { return false }
         // Inside a download bundle (Safari's Name.download/ folder)

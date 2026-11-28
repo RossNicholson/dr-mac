@@ -5,8 +5,10 @@ import Foundation
 enum Verdict: Equatable, Sendable {
     case clean
     case infected(signature: String)
-    /// Couldn't be scanned (no permission, vanished, too big…)
+    /// Couldn't be scanned (no permission, vanished…)
     case error(String)
+    /// Bigger than the size limits, so not (fully) checked
+    case tooBig
 
     /// Parses one clamd reply: "/path: OK", "/path: Eicar-Test-Signature FOUND",
     /// "/path: Access denied. ERROR". Paths can contain ": ", signature names can't.
@@ -15,14 +17,24 @@ enum Verdict: Equatable, Sendable {
         // A reply in a session starts with its request number: "12: /path: OK"
         if let match = text.range(of: #"^\d+: "#, options: .regularExpression) { text.removeSubrange(match) }
         if text.hasSuffix(" FOUND"), let colon = text.range(of: ": ", options: .backwards) {
-            let signature = text[colon.upperBound...].dropLast(" FOUND".count)
-            return .infected(signature: String(signature).trimmingCharacters(in: .whitespaces))
+            let signature = String(text[colon.upperBound...].dropLast(" FOUND".count)).trimmingCharacters(in: .whitespaces)
+            // AlertExceedsMax: clamd stopped at a size limit. Not a threat,
+            // but not checked either, and the user should know
+            if signature.hasPrefix("Heuristics.Limits.Exceeded") { return .tooBig }
+            return .infected(signature: signature)
         }
         if text.hasSuffix(": OK") || text == "OK" { return .clean }
         if text.hasSuffix(" ERROR"), let colon = text.range(of: ": ", options: .backwards) {
             return .error(String(text[colon.upperBound...].dropLast(" ERROR".count)).trimmingCharacters(in: .whitespaces))
         }
         return .error(text.isEmpty ? "No answer from the scanner" : text)
+    }
+
+    /// macOS privacy protection said no (Safari, Mail, Messages data without
+    /// Full Disk Access): not a fault, and not something the scanner can fix
+    static func isPrivacyBlock(_ message: String) -> Bool {
+        ["Operation not permitted", "Access denied", "Permission denied", "Can't open file"]
+            .contains { message.localizedCaseInsensitiveContains($0) }
     }
 }
 
@@ -44,6 +56,15 @@ enum ScannerError: LocalizedError, Equatable {
 /// so many files can be scanned at once without their replies mixing.
 struct ClamdClient: Sendable {
     let socketPath: String
+    /// clamd's pid file, to tell "busy" (reloading definitions) from "gone"
+    var pidPath: String?
+
+    /// Whether clamd is still running, whatever it's doing
+    func isAlive() -> Bool {
+        guard let pidPath, let text = try? String(contentsOfFile: pidPath, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return false }
+        return kill(pid, 0) == 0
+    }
 
     /// Sends one command ("zSCAN /path", "zPING"…) and returns the reply
     func send(_ command: String, timeout: TimeInterval = 300) throws -> String {
@@ -110,6 +131,9 @@ struct ClamdClient: Sendable {
 actor ScanDaemon {
     let paths: ClamPaths
     private var process: Process?
+    /// Our end of the watchdog's pipe: when Dr. Mac exits for any reason the
+    /// system closes it, and the watchdog stops clamd
+    private var watchdogPipe: Pipe?
     private var options = ScannerOptions()
     private var runningOptions: ScannerOptions?
     private var users = 0
@@ -126,7 +150,7 @@ actor ScanDaemon {
         self.paths = paths
     }
 
-    var client: ClamdClient { ClamdClient(socketPath: paths.socket.path) }
+    var client: ClamdClient { ClamdClient(socketPath: paths.socket.path, pidPath: paths.clamdPid.path) }
     var isRunning: Bool { process?.isRunning == true }
 
     func setStateHandler(_ handler: @escaping @Sendable (Bool) -> Void) {
@@ -169,7 +193,17 @@ actor ScanDaemon {
 
     /// Starts clamd (if it isn't running) and waits until it answers
     func start() async throws {
-        if isRunning, client.ping() { return }
+        if isRunning {
+            if client.ping() { return }
+            // Running but not answering: usually reloading new definitions,
+            // which takes a while. Restarting would cut off scans in progress,
+            // so wait for it first.
+            let deadline = Date().addingTimeInterval(180)
+            while isRunning, Date() < deadline {
+                try await Task.sleep(for: .seconds(1))
+                if client.ping() { return }
+            }
+        }
         if let starting { return try await starting.value }
         let task = Task { try await launch() }
         starting = task
@@ -208,7 +242,7 @@ actor ScanDaemon {
         }
         self.process = process
         runningOptions = options
-        Self.watch(clamd: process.processIdentifier)
+        startWatchdog(clamd: process.processIdentifier)
 
         // Loading takes a few seconds (longer on older Macs)
         let deadline = Date().addingTimeInterval(180)
@@ -230,6 +264,7 @@ actor ScanDaemon {
 
     private func processEnded() {
         if process?.isRunning == false {
+            stopWatchdog()
             process = nil
             runningOptions = nil
             onStateChange?(false)
@@ -244,11 +279,12 @@ actor ScanDaemon {
 
     func stop() {
         idleTask?.cancel()
-        guard let process else { return }
+        guard let process else { stopWatchdog(); return }
         if process.isRunning {
             process.terminate()
             process.waitUntilExit()
         }
+        stopWatchdog()
         self.process = nil
         runningOptions = nil
         try? FileManager.default.removeItem(at: paths.socket)
@@ -271,33 +307,63 @@ actor ScanDaemon {
 
     /// macOS doesn't stop child processes when their parent dies, so if Dr. Mac
     /// crashes or is force-quit, clamd would keep its 1.5 GB until logout. A
-    /// tiny shell loop checks every few seconds and stops clamd once Dr. Mac
-    /// has gone; it ends by itself when clamd stops normally.
-    private static func watch(clamd: pid_t) {
-        let app = ProcessInfo.processInfo.processIdentifier
+    /// tiny shell waits on a pipe only Dr. Mac can write to; the system closes
+    /// it the moment Dr. Mac goes, and the shell then stops clamd. No polling.
+    private func startWatchdog(clamd: pid_t) {
         let script = """
-        while kill -0 \(app) 2>/dev/null; do
-          kill -0 \(clamd) 2>/dev/null || exit 0
-          sleep 5
-        done
+        read _
         case "$(ps -p \(clamd) -o comm= 2>/dev/null)" in *clamd) kill \(clamd) ;; esac
         """
+        let pipe = Pipe()
         let watchdog = Process()
         watchdog.executableURL = URL(fileURLWithPath: "/bin/sh")
         watchdog.arguments = ["-c", script]
+        watchdog.standardInput = pipe
         watchdog.standardOutput = FileHandle.nullDevice
         watchdog.standardError = FileHandle.nullDevice
-        try? watchdog.run()
+        do {
+            try watchdog.run()
+            // Only the watchdog needs the reading end
+            try? pipe.fileHandleForReading.close()
+            watchdogPipe = pipe
+        } catch {
+            watchdogPipe = nil
+        }
     }
 
-    /// A clamd left over from a crash would hold the socket and the memory
+    private func stopWatchdog() {
+        try? watchdogPipe?.fileHandleForWriting.close()
+        watchdogPipe = nil
+    }
+
+    /// A clamd left over from a crash would hold the socket and the memory.
+    /// Only an orphan is stopped: a clamd whose parent is still running belongs
+    /// to another copy of Dr. Mac. Waits until it has gone, because on its way
+    /// out clamd deletes its socket and pid file, which would otherwise take
+    /// the new clamd's files with them.
     static func killStale(pidFile: URL) {
         guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
-            let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if path.hasSuffix("/clamav/bin/clamd") { kill(pid, SIGTERM) }
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else {
+            try? FileManager.default.removeItem(at: pidFile)     // already gone
+            return
+        }
+        let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard path.hasSuffix("/clamav/bin/clamd") else {
+            try? FileManager.default.removeItem(at: pidFile)     // the pid was reused
+            return
+        }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_ppid != 1 {
+            return                                              // another Dr. Mac's
+        }
+        kill(pid, SIGTERM)
+        for step in 0..<120 {                                    // up to 6 s, then force it
+            if kill(pid, 0) != 0 { break }
+            if step == 100 { kill(pid, SIGKILL) }
+            usleep(50_000)
         }
         try? FileManager.default.removeItem(at: pidFile)
     }

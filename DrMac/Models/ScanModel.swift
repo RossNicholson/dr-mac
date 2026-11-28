@@ -73,10 +73,25 @@ struct ScanRecord: Codable, Identifiable, Equatable, Sendable {
     var files: Int
     var bytes: Int64
     var threats: [Detection]
+    /// Files that couldn't be scanned for some other reason (vanished, too slow…)
     var errors: Int
     /// Folders macOS didn't let it into (usually: Full Disk Access is off)
     var denied: Int
     var cancelled: Bool
+    /// Files macOS kept private (optional: older records don't have it)
+    var privateFiles: Int?
+    /// The scanner stopped working partway, so the rest wasn't checked
+    var scannerFailed: Bool?
+    /// Files over the size limits, not (fully) checked
+    var tooBig: Int?
+
+    /// Files the scanner actually looked through
+    var checked: Int { max(0, files - errors - (privateFiles ?? 0) - (tooBig ?? 0)) }
+
+    /// Some files or folders weren't checked
+    var incomplete: Bool {
+        errors > 0 || denied > 0 || (privateFiles ?? 0) > 0 || (tooBig ?? 0) > 0 || scannerFailed == true
+    }
 
     var title: String {
         if kind == .custom, let label { return "Scan of \(label)" }
@@ -93,8 +108,11 @@ final class ScanCounter: @unchecked Sendable {
     private var _current = ""
     private var _threats: [Detection] = []
     private var _errors = 0
+    private var _private = 0
+    private var _tooBig = 0
     private var _total: Int?
     private var _cancelled = false
+    private var _scannerFailed = false
 
     struct Snapshot: Equatable, Sendable {
         var files = 0
@@ -102,13 +120,24 @@ final class ScanCounter: @unchecked Sendable {
         var current = ""
         var threats: [Detection] = []
         var errors = 0
+        var privateFiles = 0
+        var tooBig = 0
         var total: Int?
     }
 
     var snapshot: Snapshot {
         lock.lock(); defer { lock.unlock() }
-        return Snapshot(files: _files, bytes: _bytes, current: _current, threats: _threats, errors: _errors, total: _total)
+        return Snapshot(files: _files, bytes: _bytes, current: _current, threats: _threats, errors: _errors,
+                        privateFiles: _private, tooBig: _tooBig, total: _total)
     }
+
+    var didScannerFail: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _scannerFailed
+    }
+
+    /// clamd died: stop, rather than "checking" every remaining file in vain
+    func scannerFailed() { lock.lock(); _scannerFailed = true; _cancelled = true; lock.unlock() }
 
     var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -126,7 +155,9 @@ final class ScanCounter: @unchecked Sendable {
         switch verdict {
         case .clean: break
         case .infected(let signature): _threats.append(Detection(path: path, signature: signature))
-        case .error: _errors += 1
+        case .error(let message):
+            if Verdict.isPrivacyBlock(message) { _private += 1 } else { _errors += 1 }
+        case .tooBig: _tooBig += 1
         }
     }
 }
@@ -203,12 +234,16 @@ final class ScanModel {
             do {
                 client = try await daemon.acquire()
             } catch {
-                self?.phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                // Only if this is still the current scan (it may have been
+                // cancelled while loading and another started since)
+                if self?.counter === counter {
+                    self?.phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                }
                 return
             }
             guard let self, !counter.isCancelled else {
                 await daemon.release()
-                self?.phase = .idle
+                if self?.counter === counter { self?.phase = .idle }
                 return
             }
             self.phase = .scanning(kind)
@@ -281,7 +316,16 @@ final class ScanModel {
                 defer { slots.signal(); group.leave() }
                 guard !counter.isCancelled else { return }
                 counter.starting(path)
-                counter.finished(path, size: size, verdict: client.scan(path))
+                let verdict = client.scan(path)
+                // No answer: a slow file times out, but if clamd itself has gone
+                // every later file would fail too, so stop and say so. (A
+                // clamd reloading definitions is busy, not gone.)
+                if case .error(let message) = verdict, message == ScannerError.notResponding.errorDescription,
+                   !client.isAlive() {
+                    counter.scannerFailed()
+                    return
+                }
+                counter.finished(path, size: size, verdict: verdict)
             }
             return true
         }
@@ -294,7 +338,10 @@ final class ScanModel {
         let threats = await context.handleThreats(snapshot.threats)
         let record = ScanRecord(kind: kind, scheduled: scheduled, label: label, started: started ?? Date(), finished: Date(),
                                 files: snapshot.files, bytes: snapshot.bytes, threats: threats,
-                                errors: snapshot.errors, denied: denied, cancelled: counter.isCancelled)
+                                errors: snapshot.errors, denied: denied, cancelled: counter.isCancelled,
+                                privateFiles: snapshot.privateFiles,
+                                scannerFailed: counter.didScannerFail ? true : nil,
+                                tooBig: snapshot.tooBig > 0 ? snapshot.tooBig : nil)
         phase = .finished(record)
         counter.cancel()
         onFinished?(record)

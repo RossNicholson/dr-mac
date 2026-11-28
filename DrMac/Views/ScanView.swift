@@ -22,6 +22,12 @@ struct ScanView: View {
                 TestCard()
             case .starting, .scanning:
                 ScanningBlock()
+                if !state.queuedPaths.isEmpty {
+                    let n = state.queuedPaths.count
+                    Text("Next: \(n == 1 ? (state.queuedPaths[0] as NSString).lastPathComponent : "\(n) items"), as soon as this scan ends.")
+                        .font(.mono(10.5))
+                        .foregroundStyle(AppColors.secondaryText)
+                }
                 if !state.scan.progress.threats.isEmpty {
                     SectionLabel(text: "Found so far")
                     ForEach(state.scan.progress.threats) { ThreatRow(detection: $0, pending: true) }
@@ -34,7 +40,7 @@ struct ScanView: View {
                     ForEach(record.threats) { ThreatRow(detection: $0) }
                     WindowsNote(threats: record.threats)
                 }
-                if record.denied > 0 || record.errors > 0, !state.hasFullDiskAccess {
+                if record.denied > 0 || (record.privateFiles ?? 0) > 0 {
                     FullDiskAccessBanner()
                 }
             case .failed(let why):
@@ -47,12 +53,12 @@ struct ScanView: View {
 
 /// The summary at the end of a scan
 private struct ResultCard: View {
-    @Environment(AppState.self) private var state
     let record: ScanRecord
 
     var body: some View {
-        let clean = record.threats.isEmpty
-        let fill = clean ? AppColors.mint : (record.threats.contains(where: \.needsAttention) ? AppColors.peach : AppColors.butter)
+        let clean = record.threats.isEmpty && record.scannerFailed != true && (record.checked > 0 || record.files == 0)
+        let fill = record.scannerFailed == true ? AppColors.peach
+            : clean ? AppColors.mint : (record.threats.contains(where: \.needsAttention) ? AppColors.peach : AppColors.butter)
         HStack(spacing: 20) {
             Mascot(mood: clean ? .proud : .worried, size: 96, disc: .white.opacity(0.55))
             VStack(alignment: .leading, spacing: 6) {
@@ -64,7 +70,7 @@ private struct ResultCard: View {
                     .opacity(0.8)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
-                    TagPill(text: "\(record.files.formatted()) files", fill: .white.opacity(0.7))
+                    TagPill(text: "\(record.files.formatted()) file\(record.files == 1 ? "" : "s")", fill: .white.opacity(0.7))
                     TagPill(text: Friendly.bytes(record.bytes), fill: .white.opacity(0.7))
                     TagPill(text: ScanningBlock.elapsed(from: record.started, to: record.finished), fill: .white.opacity(0.7))
                 }
@@ -78,6 +84,11 @@ private struct ResultCard: View {
     }
 
     private var title: String {
+        if record.files == 0, record.threats.isEmpty, !record.cancelled { return "Nothing to check" }
+        if record.files > 0, record.checked == 0, record.threats.isEmpty, record.scannerFailed != true, !record.cancelled {
+            return "Couldn't check \(record.files == 1 ? "it" : "them")"
+        }
+        if record.scannerFailed == true { return record.threats.isEmpty ? "Scan didn't finish" : "Didn't finish: \(count) found" }
         if record.cancelled { return record.threats.isEmpty ? "Scan stopped" : "Stopped: \(count) found" }
         return record.threats.isEmpty ? "All clear" : "\(count) found"
     }
@@ -88,8 +99,23 @@ private struct ResultCard: View {
 
     private var detail: String {
         var parts: [String] = []
-        if record.threats.isEmpty {
-            parts.append(record.cancelled ? "Nothing found in the files checked before you stopped it." : "Dr. Mac checked every file and found nothing harmful.")
+        if record.scannerFailed == true {
+            parts.append("The scanner stopped working after \(Friendly.files(record.files)), so the rest weren't checked. Try the scan again.")
+        }
+        if record.files == 0, record.threats.isEmpty, !record.cancelled {
+            parts.append("Dr. Mac didn't find any files it could check there (empty, excluded, or only in iCloud).")
+        } else if record.threats.isEmpty {
+            if record.scannerFailed == true {
+                // said above
+            } else if record.cancelled {
+                parts.append("Nothing found in the files checked before you stopped it.")
+            } else if record.checked == 0 {
+                // the reasons follow
+            } else if record.incomplete {
+                parts.append("Nothing harmful in the files Dr. Mac could check.")
+            } else {
+                parts.append("Dr. Mac checked every file and found nothing harmful.")
+            }
         } else {
             let moved = record.threats.filter { if case .quarantined = $0.action { true } else { false } }.count
             if moved == record.threats.count {
@@ -100,18 +126,21 @@ private struct ResultCard: View {
                 parts.append("Choose what to do with \(record.threats.count == 1 ? "it" : "each one") below.")
             }
         }
-        // Without Full Disk Access, unreadable files are almost all macOS
-        // privacy protection (Safari, Mail, Messages data), not faults
-        let files = "\(record.errors.formatted()) file\(record.errors == 1 ? "" : "s")"
-        let folders = "\(record.denied.formatted()) folder\(record.denied == 1 ? "" : "s")"
-        if !state.hasFullDiskAccess, record.errors > 0 || record.denied > 0 {
-            let closed = [record.denied > 0 ? folders : nil, record.errors > 0 ? files : nil].compactMap { $0 }
-            parts.append("macOS kept \(closed.joined(separator: " and ")) private.")
-        } else {
-            if record.errors > 0 { parts.append("\(files) couldn't be read.") }
-            if record.denied > 0 { parts.append("macOS kept \(folders) closed.") }
+        // Privacy blocks (Safari, Mail, Messages data without Full Disk
+        // Access) are recorded apart from real read errors
+        let privateFiles = record.privateFiles ?? 0
+        let closed = [Self.plural(record.denied, "folder"), Self.plural(privateFiles, "file")].compactMap { $0 }
+        if !closed.isEmpty { parts.append("macOS kept \(closed.joined(separator: " and ")) private.") }
+        if let files = Self.plural(record.errors, "file") { parts.append("\(files) couldn't be read.") }
+        if let files = Self.plural(record.tooBig ?? 0, "file") {
+            parts.append("\(files) \((record.tooBig ?? 0) == 1 ? "was" : "were") too big to check fully (see the size limit in Settings).")
         }
         return parts.joined(separator: " ")
+    }
+
+    /// "3 files", or nil for none
+    private static func plural(_ n: Int, _ noun: String) -> String? {
+        n > 0 ? "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")" : nil
     }
 }
 

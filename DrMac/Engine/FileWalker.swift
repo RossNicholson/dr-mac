@@ -25,7 +25,13 @@ struct FileWalker: Sendable {
         var denied = 0
         let skipSet = Set(skip.map(Self.normalise))
         for root in roots {
-            let root = Self.normalise(root)
+            var root = Self.normalise(root)
+            // A root that's a link (Downloads moved to another disk and linked
+            // back, say) is followed; links inside are not
+            if let resolved = realpath(root, nil) {
+                root = String(cString: resolved)
+                free(resolved)
+            }
             if skipSet.contains(where: { root == $0 || root.hasPrefix($0 + "/") }) { continue }
             var st = stat()
             guard lstat(root, &st) == 0 else { continue }

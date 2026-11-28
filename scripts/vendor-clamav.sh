@@ -80,6 +80,11 @@ for f in "$DEST"/bin/* "$DEST"/lib/*.12.dylib "$DEST"/lib/*.0.dylib "$DEST"/lib/
     install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || true
   done < <(otool -l "$f" | awk '/LC_RPATH/{getline; getline; print $2}' | sort -u)
 done
+# A leftover /usr/local rpath would load a system-installed ClamAV's libraries
+for f in "$DEST"/bin/* "$DEST"/lib/*; do
+  [[ -L "$f" ]] && continue
+  otool -l "$f" | grep -A2 LC_RPATH | grep -q "/usr/local" && fail "$(basename "$f") still looks in /usr/local"
+done
 for f in "$DEST"/bin/*; do
   install_name_tool -add_rpath "@executable_path/../lib" "$f" || fail "could not set the library path in $(basename "$f")"
 done

@@ -92,6 +92,7 @@ struct ScannerOptions: Equatable, Sendable {
         ScanArchive \(scanArchives ? "yes" : "no")
         MaxFileSize \(maxFileSizeMB)M
         MaxScanSize \(maxScan)M
+        AlertExceedsMax yes
         """
     }
 }

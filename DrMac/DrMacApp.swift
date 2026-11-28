@@ -73,7 +73,12 @@ extension AppState {
     func scanDropped(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         section = .scan
-        if !scan.isRunning { scan.start(.custom, paths: paths) }
+        if scan.isRunning {
+            // Never drop them: they're checked as soon as this scan ends
+            queuedPaths += paths.filter { !queuedPaths.contains($0) }
+        } else {
+            scan.start(.custom, paths: paths)
+        }
     }
 }
 

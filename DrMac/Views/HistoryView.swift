@@ -57,7 +57,13 @@ private struct RecordRow: View {
                     }
                     Spacer()
                     if record.threats.isEmpty {
-                        TagPill(text: record.cancelled ? "Stopped" : "All clear", fill: record.cancelled ? AppColors.butter : AppColors.mint)
+                        if record.scannerFailed == true {
+                            TagPill(text: "Didn't finish", fill: AppColors.peach)
+                        } else if record.checked == 0, !record.cancelled {
+                            TagPill(text: "Nothing checked", fill: AppColors.butter)
+                        } else {
+                            TagPill(text: record.cancelled ? "Stopped" : "All clear", fill: record.cancelled ? AppColors.butter : AppColors.mint)
+                        }
                     } else {
                         TagPill(text: "\(record.threats.count) found", fill: AppColors.peach)
                         Image(systemName: "chevron.down")
@@ -99,6 +105,6 @@ private struct RecordRow: View {
     private var detail: String {
         let when = record.finished.formatted(date: .abbreviated, time: .shortened)
         if record.kind == .watch { return "\(when) · as it arrived" }
-        return "\(when) · \(record.files.formatted()) files · \(ScanningBlock.elapsed(from: record.started, to: record.finished))"
+        return "\(when) · \(Friendly.files(record.files)) · \(ScanningBlock.elapsed(from: record.started, to: record.finished))"
     }
 }

@@ -21,6 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Don't open windows or start anything when hosting unit tests
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
 
+        // Two copies (say, one in Applications and one somewhere else) would
+        // share one scanner socket and fight over it: hand over and leave
+        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            if !pendingOpen.isEmpty, let url = other.bundleURL {
+                NSWorkspace.shared.open(pendingOpen.map { URL(fileURLWithPath: $0) }, withApplicationAt: url,
+                                        configuration: NSWorkspace.OpenConfiguration())
+            }
+            other.activate()
+            exit(0)
+        }
+
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         #if DEBUG

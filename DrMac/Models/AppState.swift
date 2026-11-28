@@ -81,6 +81,8 @@ enum Health: Equatable {
 @Observable
 final class AppState {
     var section: AppSection = .home
+    /// Files sent from Finder or dropped while another scan was running
+    var queuedPaths: [String] = []
     var hasFullDiskAccess = Permissions.hasFullDiskAccess()
     private(set) var scannerLoaded = false
     let settings: AppSettings
@@ -117,6 +119,8 @@ final class AppState {
 
     private func wire() {
         definitions.autoUpdate = { [weak self] in self?.settings.autoUpdate ?? true }
+        // Watching and "keep the scanner ready" wait for the first definitions
+        definitions.onReady = { [weak self] in self?.applySettings() }
         scan.context = { [weak self] in
             guard let self else { return ScanContext() }
             return ScanContext(skip: self.skipPaths) { [weak self] found in
@@ -126,7 +130,13 @@ final class AppState {
         scan.onFinished = { [weak self] record in
             guard let self else { return }
             self.history.add(record)
-            if record.scheduled { Notifier.scanFinished(record) }
+            // Files sent while this scan ran get their turn now
+            if !self.queuedPaths.isEmpty {
+                let paths = self.queuedPaths
+                self.queuedPaths = []
+                self.scan.start(.custom, paths: paths)
+            }
+            if record.scheduled || (record.scannerFailed == true && !NSApp.isActive) { Notifier.scanFinished(record) }
             if !record.threats.isEmpty, record.scheduled || !NSApp.isActive {
                 Notifier.threats(record.threats, source: record.title.lowercased())
             }
@@ -246,14 +256,11 @@ final class AppState {
     }
 
     func delete(_ item: QuarantineItem) {
-        quarantine.delete(item)
-        markDetections(of: item, as: .deleted)
+        if quarantine.delete(item) { markDetections(of: item, as: .deleted) }
     }
 
     func deleteAllQuarantined() {
-        let items = quarantine.items
-        quarantine.deleteAll()
-        for item in items { markDetections(of: item, as: .deleted) }
+        for item in quarantine.deleteAll() { markDetections(of: item, as: .deleted) }
     }
 
     private func markDetections(of item: QuarantineItem, as action: Detection.Action) {

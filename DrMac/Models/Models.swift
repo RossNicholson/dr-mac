@@ -124,19 +124,31 @@ final class QuarantineModel {
         }
     }
 
-    func delete(_ item: QuarantineItem) {
+    /// Whether it's gone
+    @discardableResult
+    func delete(_ item: QuarantineItem) -> Bool {
+        defer { refresh() }
         do {
             try store.delete(item)
             error = nil
+            return true
         } catch {
             self.error = "Couldn't delete \(item.name): \(error.localizedDescription)"
+            return false
         }
-        refresh()
     }
 
-    func deleteAll() {
-        for item in items { try? store.delete(item) }
+    /// Returns the ones actually deleted
+    @discardableResult
+    func deleteAll() -> [QuarantineItem] {
+        var gone: [QuarantineItem] = []
+        var failed = 0
+        for item in items {
+            if (try? store.delete(item)) != nil { gone.append(item) } else { failed += 1 }
+        }
+        error = failed > 0 ? "Couldn't delete \(failed) file\(failed == 1 ? "" : "s"). Try again, or remove \(failed == 1 ? "it" : "them") from Finder." : nil
         refresh()
+        return gone
     }
 
     func allow(sha256: String, name: String, signature: String) {
@@ -171,6 +183,8 @@ final class DefinitionsModel {
     @ObservationIgnored private let daemon: ScanDaemon
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored var autoUpdate: () -> Bool = { true }
+    /// The first definitions have arrived: things waiting on them can start
+    @ObservationIgnored var onReady: (() -> Void)?
     /// How often to ask ClamAV's servers for new definitions. ClamAV publishes
     /// several times a day and asks clients not to check more than once an hour.
     static let interval: TimeInterval = 4 * 3600
@@ -233,8 +247,10 @@ final class DefinitionsModel {
                 lastSuccess = lastCheck
                 UserDefaults.standard.set(lastSuccess, forKey: "definitionsLastSuccess")
             }
+            let wasReady = isReady
             info = DefinitionsInfo.read(from: paths.definitions)
             isUpdating = false
+            if !wasReady, isReady { onReady?() }
             progress = nil
             fetching = nil
             if report.outcome == .updated { await daemon.reload() }
@@ -310,27 +326,49 @@ final class ProtectionModel {
         lastChecked = last.map { (name: $0.0, date: $0.1) }
     }
 
-    private func check(_ paths: [String]) {
+    /// Scans new files. Nothing is dropped: if the scanner can't start, the
+    /// files wait and are tried again; a file that couldn't be read (still
+    /// locked by whatever wrote it) gets another go a little later.
+    private func check(_ paths: [String], attempt: Int = 0) {
         queued += paths.count
         Task {
             defer { queued = max(0, queued - paths.count) }
-            guard let client = try? await daemon.acquire() else { return }
-            let found = await Task.detached(priority: .utility) {
-                paths.compactMap { path -> Detection? in
-                    if case .infected(let signature) = client.scan(path) {
-                        return Detection(path: path, signature: signature)
-                    }
-                    return nil
-                }
+            guard let client = try? await daemon.acquire() else {
+                // Try again every minute for an hour (definitions updating,
+                // low memory…), then leave them to the next scan
+                if attempt < 60, isWatching { retry(paths, after: 60, attempt: attempt + 1) }
+                return
+            }
+            let results = await Task.detached(priority: .utility) {
+                paths.map { ($0, client.scan($0)) }
             }.value
             await daemon.release()
+            var found: [Detection] = []
+            var again: [String] = []
+            for (path, verdict) in results {
+                switch verdict {
+                case .infected(let signature): found.append(Detection(path: path, signature: signature))
+                case .error(let message) where !Verdict.isPrivacyBlock(message): again.append(path)
+                default: break
+                }
+            }
+            if !again.isEmpty, attempt < 2 { retry(again, after: 15, attempt: attempt + 1) }
             let today = Calendar.current.startOfDay(for: Date())
             if today != day { day = today; checkedToday = 0 }
-            checkedToday += paths.count
+            checkedToday += paths.count - again.count
             if let last = paths.last { lastChecked = ((last as NSString).lastPathComponent, Date()) }
             guard !found.isEmpty else { return }
             let handled = await handleThreats(found)
             if !handled.isEmpty { onDetections?(handled) }
+        }
+    }
+
+    private func retry(_ paths: [String], after seconds: Double, attempt: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, isWatching else { return }
+            let still = paths.filter { FileManager.default.fileExists(atPath: $0) }
+            if !still.isEmpty { check(still, attempt: attempt) }
         }
     }
 }
@@ -382,7 +420,17 @@ final class Scheduler {
         }
     }
 
+    /// Turning a schedule on or moving it starts counting from now, so a slot
+    /// that passed before the change doesn't fire straight away
+    private func noteChanges() {
+        let config = "\(settings.schedule.rawValue)@\(settings.scheduleHour)"
+        guard UserDefaults.standard.string(forKey: "scheduleConfig") != config else { return }
+        UserDefaults.standard.set(config, forKey: "scheduleConfig")
+        lastRun = Date()
+    }
+
     func tick() {
+        noteChanges()
         let last = lastRun ?? Date()
         guard let slot = Self.lastSlot(settings.schedule, hour: settings.scheduleHour, lastRun: last), slot > last else { return }
         if run(settings.scheduledKind) { lastRun = Date() }
@@ -390,6 +438,7 @@ final class Scheduler {
 
     /// When the next scheduled scan will run, for the settings screen
     func nextRun() -> Date? {
+        noteChanges()
         let calendar = Calendar.current
         let last = lastRun ?? Date()
         switch settings.schedule {
@@ -430,8 +479,10 @@ enum Notifier {
     static func scanFinished(_ record: ScanRecord) {
         let content = UNMutableNotificationContent()
         content.title = "\(record.title) finished"
-        content.body = record.threats.isEmpty
-            ? "\(record.files.formatted()) files checked. Nothing found."
+        content.body = record.scannerFailed == true
+            ? "The scanner stopped working partway, so not everything was checked. Try again from Dr. Mac."
+            : record.threats.isEmpty
+            ? "\(Friendly.files(record.files)) checked. Nothing found."
             : "\(record.threats.count) threat\(record.threats.count == 1 ? "" : "s") found."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
@@ -439,6 +490,9 @@ enum Notifier {
 
 /// Wording for people who don't speak antivirus
 enum Friendly {
+    /// "1 file", "8,412 files"
+    static func files(_ n: Int) -> String { "\(n.formatted()) file\(n == 1 ? "" : "s")" }
+
     /// "Win.Trojan.Agent-123" → "a trojan". Falls back to "malware".
     static func threat(_ signature: String) -> String {
         let s = signature.lowercased()

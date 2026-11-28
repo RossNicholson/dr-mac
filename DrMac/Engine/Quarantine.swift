@@ -9,6 +9,8 @@ struct QuarantineItem: Codable, Identifiable, Equatable, Sendable {
     let date: Date
     let size: Int64
     let sha256: String
+    /// The file's permissions before it was locked away (older records: nil)
+    var mode: Int?
 
     var name: String { (originalPath as NSString).lastPathComponent }
 }
@@ -63,8 +65,10 @@ struct QuarantineStore: Sendable {
         let fm = FileManager.default
         let attributes = try? fm.attributesOfItem(atPath: path)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        let mode = (attributes?[.posixPermissions] as? NSNumber)?.intValue
         let hash = (try? Self.sha256(of: source)) ?? ""
-        let item = QuarantineItem(id: UUID(), originalPath: path, signature: signature, date: Date(), size: size, sha256: hash)
+        let item = QuarantineItem(id: UUID(), originalPath: path, signature: signature, date: Date(), size: size,
+                                  sha256: hash, mode: mode)
         do {
             try fm.createDirectory(at: itemFolder(item.id), withIntermediateDirectories: true)
             try fm.moveItem(at: source, to: payload(item.id))
@@ -77,7 +81,16 @@ struct QuarantineStore: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(item).write(to: record(item.id))
+        do {
+            try encoder.encode(item).write(to: record(item.id))
+        } catch {
+            // Without its record the file would be invisible in quarantine and
+            // couldn't be put back: undo the move instead
+            if let mode { chmod(payload(item.id).path, mode_t(mode)) }
+            try? fm.moveItem(at: payload(item.id), to: source)
+            try? fm.removeItem(at: itemFolder(item.id))
+            throw QuarantineError.moveFailed(error.localizedDescription)
+        }
         return item
     }
 
@@ -99,8 +112,9 @@ struct QuarantineStore: Sendable {
                     n += 1
                 } while fm.fileExists(atPath: destination.path)
             }
-            chmod(payload(item.id).path, 0o644)
             try fm.moveItem(at: payload(item.id), to: destination)
+            // Its own permissions back (a script stays runnable, a private file private)
+            chmod(destination.path, mode_t((item.mode ?? 0o644) & 0o7777))
             try? fm.removeItem(at: itemFolder(item.id))
             return destination.path
         } catch {
