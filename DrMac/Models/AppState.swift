@@ -90,6 +90,8 @@ final class AppState {
     /// by themselves; otherwise they wait on screen for "Scan now"
     @ObservationIgnored var queuedAfter: Date?
     var hasFullDiskAccess = Permissions.hasFullDiskAccess()
+    /// "Mark all as fine" or "Quarantine all" is working through a list
+    private(set) var bulkBusy = false
     private(set) var scannerLoaded = false
     let settings: AppSettings
     @ObservationIgnored let updater = SelfUpdater(app: .drMac)
@@ -222,7 +224,8 @@ final class AppState {
 
     // MARK: - Threats
 
-    /// Drops files the user trusts; quarantines the rest when that's switched on
+    /// Drops files the user trusts; quarantines the rest when that's switched
+    /// on, except unwanted-app matches, which are left for the user
     func handle(_ found: [Detection]) async -> [Detection] {
         let allowed = quarantine.allowedHashes
         var result: [Detection] = []
@@ -232,7 +235,7 @@ final class AppState {
                 let hash = await Task.detached { try? QuarantineStore.sha256(of: URL(fileURLWithPath: path)) }.value
                 if let hash, allowed.contains(hash) { continue }
             }
-            if settings.autoQuarantine {
+            if settings.autoQuarantine, !detection.isUnwanted {
                 detection.action = quarantineAction(for: detection)
             }
             result.append(detection)
@@ -266,6 +269,49 @@ final class AppState {
         commit(updated)
     }
 
+    /// "Mark all as fine": every file in the list still waiting stays where it
+    /// is and isn't flagged again
+    func allowAll(_ detections: [Detection]) async {
+        let waiting = detections.filter(\.needsAttention)
+        guard !waiting.isEmpty, !bulkBusy else { return }
+        bulkBusy = true
+        defer { bulkBusy = false }
+        let hashed: [(Detection, String)] = await Task.detached {
+            waiting.map { ($0, (try? QuarantineStore.sha256(of: URL(fileURLWithPath: $0.path))) ?? "") }
+        }.value
+        quarantine.allow(hashed.filter { !$0.1.isEmpty }.map {
+            AllowedFile(sha256: $0.1, name: $0.0.name, signature: $0.0.signature, date: Date())
+        })
+        commit(hashed.map { detection, hash in
+            var updated = detection
+            updated.action = hash.isEmpty ? .gone : .allowed
+            return updated
+        })
+    }
+
+    /// "Quarantine all": moves every file in the list still waiting
+    func quarantineAll(_ detections: [Detection]) async {
+        let waiting = detections.filter(\.needsAttention)
+        guard !waiting.isEmpty, !bulkBusy else { return }
+        bulkBusy = true
+        defer { bulkBusy = false }
+        let store = quarantine.store
+        let updated: [Detection] = await Task.detached {
+            waiting.map { detection in
+                var updated = detection
+                do {
+                    updated.action = .quarantined(try store.add(path: detection.path, signature: detection.signature).id)
+                } catch {
+                    updated.action = FileManager.default.fileExists(atPath: detection.path)
+                        ? .couldNotMove(error.localizedDescription) : .gone
+                }
+                return updated
+            }
+        }.value
+        quarantine.refresh()
+        commit(updated)
+    }
+
     /// Puts a quarantined file back, noting it on its detection too
     func restore(_ item: QuarantineItem, trust: Bool) {
         guard quarantine.restore(item, trust: trust) != nil else { return }
@@ -277,21 +323,34 @@ final class AppState {
     }
 
     func deleteAllQuarantined() {
-        for item in quarantine.deleteAll() { markDetections(of: item, as: .deleted) }
+        markDetections(of: quarantine.deleteAll(), as: .deleted)
     }
 
     private func markDetections(of item: QuarantineItem, as action: Detection.Action) {
+        markDetections(of: [item], as: action)
+    }
+
+    private func markDetections(of items: [QuarantineItem], as action: Detection.Action) {
+        let ids = Set(items.map(\.id))
+        var changed: [Detection] = []
         for record in history.records {
-            for var detection in record.threats where detection.action == .quarantined(item.id) {
-                detection.action = action
-                commit(detection)
+            for var detection in record.threats {
+                if case .quarantined(let id) = detection.action, ids.contains(id) {
+                    detection.action = action
+                    changed.append(detection)
+                }
             }
         }
+        if !changed.isEmpty { commit(changed) }
     }
 
     private func commit(_ detection: Detection) {
-        history.update(detection)
-        scan.updateShown(detection)
+        commit([detection])
+    }
+
+    private func commit(_ detections: [Detection]) {
+        history.update(detections)
+        scan.updateShown(detections)
     }
 
     /// Writes the harmless EICAR test file to a temporary folder and scans it,

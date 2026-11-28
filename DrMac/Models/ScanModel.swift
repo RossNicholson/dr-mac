@@ -53,6 +53,10 @@ struct Detection: Codable, Identifiable, Equatable, Sendable {
     var action: Action = .found
 
     var name: String { (path as NSString).lastPathComponent }
+    /// ClamAV's "potentially unwanted" checks (PUA.*). They often flag
+    /// developer tools, game files and browser caches by mistake, so they're
+    /// never quarantined without asking.
+    var isUnwanted: Bool { signature.lowercased().hasPrefix("pua.") }
     var needsAttention: Bool {
         switch action {
         case .found, .couldNotMove: true
@@ -295,10 +299,17 @@ final class ScanModel {
 
     /// Updates a threat on the results screen after the user acted on it
     func updateShown(_ detection: Detection) {
-        guard case .finished(var record) = phase,
-              let index = record.threats.firstIndex(where: { $0.id == detection.id }) else { return }
-        record.threats[index] = detection
-        phase = .finished(record)
+        updateShown([detection])
+    }
+
+    func updateShown(_ detections: [Detection]) {
+        guard case .finished(var record) = phase else { return }
+        let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var changed = false
+        for i in record.threats.indices {
+            if let new = byID[record.threats[i].id] { record.threats[i] = new; changed = true }
+        }
+        if changed { phase = .finished(record) }
     }
 
     /// Walks the roots and scans files several at a time (clamd scans each on

@@ -25,8 +25,8 @@ struct SettingsView: View {
                           isOn: $settings.watchEnabled) {
                 FolderList(folders: $settings.watchedFolders, addTitle: "Watch another folder", chooseFiles: false)
             }
-            SettingToggle(title: "Quarantine threats straight away",
-                          detail: "Move anything Dr. Mac finds into quarantine at once, where it can't run. You can always put a file back. Off: Dr. Mac asks you each time.",
+            SettingToggle(title: "Quarantine threats automatically",
+                          detail: "Move threats into quarantine, where they can't run, when a scan finishes or as soon as a watched folder catches one. You can always put a file back. Unwanted apps are always left for you to decide. Off: Dr. Mac asks you each time.",
                           isOn: $settings.autoQuarantine)
 
             // Scheduled scans
@@ -75,7 +75,7 @@ struct SettingsView: View {
             SectionLabel(text: "Scanning")
                 .padding(.top, 6)
             SettingToggle(title: "Look for unwanted apps too",
-                          detail: "Also flag adware, browser hijackers, password crackers and remote-control tools. Useful, but more likely to flag something you installed on purpose.",
+                          detail: "Also flag adware, browser hijackers, password crackers and remote-control tools. Expect false alarms: these checks often flag developer tools, game files and browser caches. Dr. Mac never quarantines them on its own, you decide.",
                           isOn: $settings.detectPUA)
             SettingToggle(title: "Look inside archives",
                           detail: "Open zip, rar, dmg, pkg and other archives and check what's inside them.",
@@ -193,6 +193,9 @@ private struct FolderList: View {
 /// Files the user marked as fine
 private struct AllowedList: View {
     @Environment(AppState.self) private var state
+    @State private var showAll = false
+    @State private var confirmClear = false
+    private static let shown = 8
 
     var body: some View {
         let allowed = state.quarantine.allowed
@@ -201,8 +204,8 @@ private struct AllowedList: View {
                         : "Dr. Mac won't flag these again, wherever they are. Remove one to have it checked again.",
                     below: {
             if !allowed.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(allowed) { file in
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(showAll ? allowed : Array(allowed.prefix(Self.shown))) { file in
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 11))
@@ -229,9 +232,29 @@ private struct AllowedList: View {
                         .padding(.vertical, 6)
                         .background(AppColors.ground, in: RoundedRectangle(cornerRadius: Radius.small))
                     }
+                    if allowed.count > 1 {
+                        HStack(spacing: 14) {
+                            if allowed.count > Self.shown {
+                                Button(showAll ? "Show fewer" : "Show all \(allowed.count)") {
+                                    withAnimation(.snappy) { showAll.toggle() }
+                                }
+                            }
+                            Button("Stop trusting all") { confirmClear = true }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.mono(10.5, weight: .medium))
+                        .underline()
+                        .foregroundStyle(AppColors.secondaryText)
+                        .padding(.top, 4)
+                    }
                 }
             }
         })
+        .confirmationDialog("Stop trusting \(allowed.count) files?", isPresented: $confirmClear) {
+            Button("Stop trusting all", role: .destructive) { state.quarantine.removeAllAllowed() }
+        } message: {
+            Text("Dr. Mac will flag them again next time it finds them.")
+        }
     }
 }
 

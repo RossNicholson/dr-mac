@@ -59,7 +59,8 @@ Or download the DMG from the [latest release](https://github.com/RossNicholson/d
 - **Scan anything.** Pick files or folders, drop them on the window or the Dock icon, or right-click in Finder and choose **Services → Scan with Dr. Mac**. Anything you send while a scan is running waits its turn.
 - **Watch new files.** Every new file in Downloads and Desktop, or folders you pick, is checked as soon as it has finished downloading or saving. Folders you unzip or move in are checked too.
 - **External drives.** Plug in a USB stick or external drive and Dr. Mac offers to check it, with **Scan** and **Don't ask for this drive** right on the notification. Or have it check every drive straight away, or never.
-- **Quarantine.** Threats are moved somewhere they can't run, straight away or when you say. Put a file back, trust it so it's never flagged again, or delete it for good.
+- **Quarantine.** Threats are moved somewhere they can't run, automatically or when you say. Put a file back, trust it so it's never flagged again, or delete it for good. A long list can be quarantined or marked as fine in one go.
+- **Unwanted apps, if you want them.** Optionally flag adware, hacking tools and remote-control apps too. These checks often catch developer tools, game files and browser caches by mistake, so Dr. Mac never quarantines them on its own: you decide.
 - **Clear results.** Each threat says what it is (trojan, phishing, adware…) and whether it targets Macs or Windows. Dr. Mac tells you exactly what it couldn't check: files macOS keeps private, files too big for the size limit, or a scan the scanner couldn't finish.
 - **Scheduled scans.** Daily or weekly, quick or full, at the hour you pick. If your Mac was asleep, the scan runs the next time it can.
 - **Always-current definitions.** Dr. Mac downloads ClamAV's latest signatures from ClamAV's own servers every few hours, and tells you if updates stop getting through.
@@ -70,7 +71,7 @@ Or download the DMG from the [latest release](https://github.com/RossNicholson/d
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/found-dark.png">
-    <img src="docs/found.png" alt="Scan results: 2 threats found, a Windows trojan already in quarantine and a Mac adware installer waiting with Show in Finder, It's fine and Quarantine buttons" width="520">
+    <img src="docs/found.png" alt="Scan results: 3 threats found, a Windows trojan already in quarantine, a Mac adware installer and an unwanted app waiting, with Mark all as fine and Quarantine all buttons above them" width="520">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
@@ -85,7 +86,7 @@ Or download the DMG from the [latest release](https://github.com/RossNicholson/d
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png">
-    <img src="docs/settings.png" alt="Settings: folders to watch, quarantine straight away, scheduled scan, and what to do when a drive is connected" width="380">
+    <img src="docs/settings.png" alt="Settings: folders to watch, quarantine threats automatically, scheduled scan, and what to do when a drive is connected" width="380">
   </picture>
 </p>
 

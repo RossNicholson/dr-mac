@@ -16,7 +16,10 @@ struct HistoryView: View {
             let waiting = state.history.needsAttention
             if !waiting.isEmpty {
                 SectionLabel(text: "Waiting for you")
-                ForEach(waiting) { ThreatRow(detection: $0) }
+                BulkActions(detections: waiting)
+                LazyVStack(spacing: 18) {
+                    ForEach(waiting) { ThreatRow(detection: $0) }
+                }
                 SectionLabel(text: "All scans")
                     .padding(.top, 6)
             }
@@ -77,7 +80,9 @@ private struct RecordRow: View {
             .buttonStyle(.plain)
 
             if expanded {
-                ForEach(record.threats) { ThreatRow(detection: $0) }
+                LazyVStack(spacing: 10) {
+                    ForEach(record.threats) { ThreatRow(detection: $0) }
+                }
             }
         }
         .padding(14)

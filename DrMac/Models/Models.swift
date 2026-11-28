@@ -38,9 +38,15 @@ final class HistoryModel {
     }
 
     func update(_ detection: Detection) {
+        update([detection])
+    }
+
+    /// Several at once, saved once
+    func update(_ detections: [Detection]) {
+        let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for r in records.indices {
-            if let t = records[r].threats.firstIndex(where: { $0.id == detection.id }) {
-                records[r].threats[t] = detection
+            for t in records[r].threats.indices {
+                if let new = byID[records[r].threats[t].id] { records[r].threats[t] = new }
             }
         }
         save()
@@ -154,6 +160,21 @@ final class QuarantineModel {
     func allow(sha256: String, name: String, signature: String) {
         guard !sha256.isEmpty, !allowed.contains(where: { $0.sha256 == sha256 }) else { return }
         allowed.insert(AllowedFile(sha256: sha256, name: name, signature: signature, date: Date()), at: 0)
+        allowStore.save(allowed)
+    }
+
+    /// Several at once, saved once
+    func allow(_ files: [AllowedFile]) {
+        var known = Set(allowed.map(\.sha256))
+        for file in files where !file.sha256.isEmpty && !known.contains(file.sha256) {
+            allowed.insert(file, at: 0)
+            known.insert(file.sha256)
+        }
+        allowStore.save(allowed)
+    }
+
+    func removeAllAllowed() {
+        allowed.removeAll()
         allowStore.save(allowed)
     }
 

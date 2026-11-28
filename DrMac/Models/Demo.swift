@@ -52,6 +52,7 @@ extension AppState {
             let found = [
                 Detection(path: home + "/Downloads/Photos_2026.zip", signature: "Win.Trojan.Emotet-9953452-0", action: .quarantined(UUID())),
                 Detection(path: home + "/Desktop/setup-helper.pkg", signature: "Osx.Malware.Adload-10011567-0"),
+                Detection(path: home + "/Downloads/remote-viewer.dmg", signature: "PUA.Osx.Tool.RemoteAccess-1"),
             ]
             let record = ScanRecord(kind: .quick, started: now.addingTimeInterval(-118), finished: now, files: 9_204,
                                     bytes: 7_310_000_000, threats: found, errors: 0, denied: 0, cancelled: false)

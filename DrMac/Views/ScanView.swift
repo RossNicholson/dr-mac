@@ -32,7 +32,9 @@ struct ScanView: View {
                 }
                 if !state.scan.progress.threats.isEmpty {
                     SectionLabel(text: "Found so far")
-                    ForEach(state.scan.progress.threats) { ThreatRow(detection: $0, pending: true) }
+                    LazyVStack(spacing: 18) {
+                        ForEach(state.scan.progress.threats) { ThreatRow(detection: $0, pending: true) }
+                    }
                 }
             case .finished(let record):
                 ResultCard(record: record)
@@ -41,7 +43,10 @@ struct ScanView: View {
                 if !record.threats.isEmpty {
                     SectionLabel(text: record.threats.count == 1 ? "What it found" : "What it found (\(record.threats.count))")
                         .padding(.top, 4)
-                    ForEach(record.threats) { ThreatRow(detection: $0) }
+                    BulkActions(detections: record.threats)
+                    LazyVStack(spacing: 18) {
+                        ForEach(record.threats) { ThreatRow(detection: $0) }
+                    }
                     WindowsNote(threats: record.threats)
                 }
                 if record.denied > 0 || (record.privateFiles ?? 0) > 0 {

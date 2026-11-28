@@ -213,6 +213,63 @@ struct MessageCard: View {
     }
 }
 
+/// "Mark all as fine" and "Quarantine all" for a list of threats, shown when
+/// two or more are waiting
+struct BulkActions: View {
+    @Environment(AppState.self) private var state
+    let detections: [Detection]
+    @State private var confirmAllow = false
+    @State private var confirmQuarantine = false
+
+    var body: some View {
+        let waiting = detections.filter(\.needsAttention)
+        if waiting.count > 1 {
+            let unwanted = waiting.filter(\.isUnwanted).count
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("\(waiting.count) waiting for you")
+                        .font(.mono(11, weight: .semibold))
+                        .foregroundStyle(AppColors.text)
+                    Spacer()
+                    if state.bulkBusy {
+                        ProgressView().controlSize(.small)
+                        Text("Working…")
+                            .font(.mono(10.5))
+                            .foregroundStyle(AppColors.secondaryText)
+                    } else {
+                        GhostButton(title: "Mark all as fine", symbol: "checkmark.seal") { confirmAllow = true }
+                        PillButton(title: "Quarantine all", symbol: "cross.case.fill", circle: AppColors.peach) {
+                            confirmQuarantine = true
+                        }
+                    }
+                }
+                if unwanted > 0 {
+                    Text(unwanted == waiting.count
+                         ? "These are all unwanted-app matches. They're often false alarms on developer tools, game files and browser caches: check a few before you decide."
+                         : unwanted == 1
+                         ? "1 of these is an unwanted-app match. Those are often false alarms on developer tools, game files and browser caches."
+                         : "\(unwanted) of these are unwanted-app matches, which are often false alarms on developer tools, game files and browser caches.")
+                        .font(.mono(10))
+                        .foregroundStyle(AppColors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .card(radius: Radius.row)
+            .confirmationDialog("Mark \(waiting.count) files as fine?", isPresented: $confirmAllow) {
+                Button("Mark all as fine") { Task { await state.allowAll(waiting) } }
+            } message: {
+                Text("They stay where they are and won't be flagged again. Only do this if you know they're safe. You can undo it for any file under Settings › Trusted files.")
+            }
+            .confirmationDialog("Quarantine \(waiting.count) files?", isPresented: $confirmQuarantine) {
+                Button("Quarantine all", role: .destructive) { Task { await state.quarantineAll(waiting) } }
+            } message: {
+                Text("They're moved somewhere they can't run. Apps they belong to may stop working until you put them back.")
+            }
+        }
+    }
+}
+
 /// One threat in a list, with what can be done about it
 struct ThreatRow: View {
     @Environment(AppState.self) private var state
@@ -248,10 +305,11 @@ struct ThreatRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if pending {
-                TagPill(text: state.settings.autoQuarantine ? "Dealt with at the end" : "Decide at the end",
+                TagPill(text: state.settings.autoQuarantine && !detection.isUnwanted ? "Dealt with at the end" : "Decide at the end",
                         fill: AppColors.butter)
             } else {
                 actions
+                    .disabled(state.bulkBusy)
             }
         }
         .padding(14)
