@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         state.openWindow = { [weak self] section in self?.show(section) }
+        state.chooseAndScan = { [weak self] in self?.chooseAndScan() }
         state.settings.onChange = { [weak self] in self?.applySettings() }
 
         // Don't open windows or start anything when hosting unit tests

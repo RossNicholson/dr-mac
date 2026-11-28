@@ -56,7 +56,7 @@ struct ScanChoices: View {
             }
             ScanCard(title: "Choose…", detail: "Pick files or folders to check, or drop them anywhere on this window or on the Dock icon.",
                      fill: AppColors.lilac, last: nil) {
-                (NSApp.delegate as? AppDelegate)?.chooseAndScan()
+                state.chooseAndScan?()
             }
         }
         .disabled(!ready)

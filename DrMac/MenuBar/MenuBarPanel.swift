@@ -59,7 +59,7 @@ struct MenuBarPanel: View {
                     .disabled(state.scan.isRunning || !state.definitions.isReady)
                     QuickButton(title: "Scan files", symbol: "doc.viewfinder.fill", tint: AppColors.lilac) {
                         close()
-                        (NSApp.delegate as? AppDelegate)?.chooseAndScan()
+                        state.chooseAndScan?()
                     }
                     .disabled(state.scan.isRunning || !state.definitions.isReady)
                     QuickButton(title: "Quarantine", symbol: "cross.case.fill", tint: AppColors.peach) { open(.quarantine) }

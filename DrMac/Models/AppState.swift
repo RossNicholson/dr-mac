@@ -92,6 +92,9 @@ final class AppState {
     @ObservationIgnored let updater = SelfUpdater(app: .drMac)
     /// Opens the main window (on a screen, if given); set by AppDelegate
     @ObservationIgnored var openWindow: ((AppSection?) -> Void)?
+    /// Opens the file picker and scans what's chosen. (Set by the app
+    /// delegate: under SwiftUI, NSApp.delegate isn't our AppDelegate.)
+    @ObservationIgnored var chooseAndScan: (() -> Void)?
 
     @ObservationIgnored let paths: ClamPaths
     @ObservationIgnored let daemon: ScanDaemon
