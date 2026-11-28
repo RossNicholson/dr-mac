@@ -153,6 +153,7 @@ final class AppState {
 
     /// Starts everything that runs in the background
     func startServices() {
+        ScanDaemon.killStale(pidFile: paths.clamdPid)
         definitions.startAutomaticUpdates()
         scheduler.start()
         applySettings()

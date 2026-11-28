@@ -217,6 +217,8 @@ struct MessageCard: View {
 struct ThreatRow: View {
     @Environment(AppState.self) private var state
     let detection: Detection
+    /// Still scanning: threats are dealt with together when the scan ends
+    var pending = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -245,7 +247,12 @@ struct ThreatRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            actions
+            if pending {
+                TagPill(text: state.settings.autoQuarantine ? "Quarantined when done" : "Decide when done",
+                        fill: AppColors.butter)
+            } else {
+                actions
+            }
         }
         .padding(14)
         .card(radius: Radius.row)

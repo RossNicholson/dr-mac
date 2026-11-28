@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusBar: StatusBarController?
     private var pendingOpen: [String] = []
     private var launched = false
+    private var termSignal: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         state.openWindow = { [weak self] section in self?.show(section) }
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         #endif
         state.startServices()
+        stopCleanlyOnSIGTERM()
         applySettings()
         Notifier.requestPermission()
         Task { await state.updater.checkSilent() }
@@ -99,6 +101,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if panel.runModal() == .OK {
             state.scanDropped(panel.urls.map(\.path))
         }
+    }
+
+    /// `kill` (or a shutdown script) sends SIGTERM, which skips
+    /// applicationWillTerminate: stop clamd before going
+    private func stopCleanlyOnSIGTERM() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.state.stopServices()
+            exit(0)
+        }
+        source.resume()
+        termSignal = source
     }
 
     // MARK: - Main window

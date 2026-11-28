@@ -208,6 +208,7 @@ actor ScanDaemon {
         }
         self.process = process
         runningOptions = options
+        Self.watch(clamd: process.processIdentifier)
 
         // Loading takes a few seconds (longer on older Macs)
         let deadline = Date().addingTimeInterval(180)
@@ -266,6 +267,27 @@ actor ScanDaemon {
 
     private func stopIfIdle() {
         if users == 0 { stop() }
+    }
+
+    /// macOS doesn't stop child processes when their parent dies, so if Dr. Mac
+    /// crashes or is force-quit, clamd would keep its 1.5 GB until logout. A
+    /// tiny shell loop checks every few seconds and stops clamd once Dr. Mac
+    /// has gone; it ends by itself when clamd stops normally.
+    private static func watch(clamd: pid_t) {
+        let app = ProcessInfo.processInfo.processIdentifier
+        let script = """
+        while kill -0 \(app) 2>/dev/null; do
+          kill -0 \(clamd) 2>/dev/null || exit 0
+          sleep 5
+        done
+        case "$(ps -p \(clamd) -o comm= 2>/dev/null)" in *clamd) kill \(clamd) ;; esac
+        """
+        let watchdog = Process()
+        watchdog.executableURL = URL(fileURLWithPath: "/bin/sh")
+        watchdog.arguments = ["-c", script]
+        watchdog.standardOutput = FileHandle.nullDevice
+        watchdog.standardError = FileHandle.nullDevice
+        try? watchdog.run()
     }
 
     /// A clamd left over from a crash would hold the socket and the memory

@@ -24,7 +24,7 @@ struct ScanView: View {
                 ScanningBlock()
                 if !state.scan.progress.threats.isEmpty {
                     SectionLabel(text: "Found so far")
-                    ForEach(state.scan.progress.threats) { ThreatRow(detection: $0) }
+                    ForEach(state.scan.progress.threats) { ThreatRow(detection: $0, pending: true) }
                 }
             case .finished(let record):
                 ResultCard(record: record)
