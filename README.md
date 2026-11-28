@@ -41,7 +41,19 @@ For the best results, give Dr. Mac **Full Disk Access** (System Settings > Priva
 
 ## Install
 
-Dr. Mac isn't released yet. To build it yourself you need Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+```bash
+brew tap RossNicholson/tap
+brew trust --cask rossnicholson/tap/drmac
+brew install --cask drmac
+```
+
+Homebrew 7 asks you to trust casks from other taps before installing them. On older versions of Homebrew, skip the `brew trust` line.
+
+Or download the DMG from the [latest release](https://github.com/RossNicholson/dr-mac/releases/latest). Needs macOS 14 Sonoma or later, on Apple silicon or Intel. More at [rossnicholson.dev/drmac](https://rossnicholson.dev/drmac).
+
+### Build it yourself
+
+You need Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 brew install xcodegen
@@ -50,7 +62,7 @@ cd dr-mac
 make test
 ```
 
-The build downloads the pinned ClamAV release and checks its SHA-256 before using it (`scripts/vendor-clamav.sh`). Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
+The build downloads the pinned ClamAV release and checks its SHA-256 before using it (`scripts/vendor-clamav.sh`).
 
 ## Licence
 
