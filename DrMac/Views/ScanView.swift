@@ -34,7 +34,7 @@ struct ScanView: View {
                     ForEach(record.threats) { ThreatRow(detection: $0) }
                     WindowsNote(threats: record.threats)
                 }
-                if record.denied > 0, !state.hasFullDiskAccess {
+                if record.denied > 0 || record.errors > 0, !state.hasFullDiskAccess {
                     FullDiskAccessBanner()
                 }
             case .failed(let why):
@@ -47,6 +47,7 @@ struct ScanView: View {
 
 /// The summary at the end of a scan
 private struct ResultCard: View {
+    @Environment(AppState.self) private var state
     let record: ScanRecord
 
     var body: some View {
@@ -99,11 +100,16 @@ private struct ResultCard: View {
                 parts.append("Choose what to do with \(record.threats.count == 1 ? "it" : "each one") below.")
             }
         }
-        if record.errors > 0 {
-            parts.append("\(record.errors.formatted()) file\(record.errors == 1 ? "" : "s") couldn't be read.")
-        }
-        if record.denied > 0 {
-            parts.append("macOS kept \(record.denied.formatted()) folder\(record.denied == 1 ? "" : "s") closed.")
+        // Without Full Disk Access, unreadable files are almost all macOS
+        // privacy protection (Safari, Mail, Messages data), not faults
+        let files = "\(record.errors.formatted()) file\(record.errors == 1 ? "" : "s")"
+        let folders = "\(record.denied.formatted()) folder\(record.denied == 1 ? "" : "s")"
+        if !state.hasFullDiskAccess, record.errors > 0 || record.denied > 0 {
+            let closed = [record.denied > 0 ? folders : nil, record.errors > 0 ? files : nil].compactMap { $0 }
+            parts.append("macOS kept \(closed.joined(separator: " and ")) private.")
+        } else {
+            if record.errors > 0 { parts.append("\(files) couldn't be read.") }
+            if record.denied > 0 { parts.append("macOS kept \(folders) closed.") }
         }
         return parts.joined(separator: " ")
     }
