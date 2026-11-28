@@ -74,7 +74,8 @@ cp "$WORK/clamav-$CLAMAV_VERSION/COPYING/"* "$DEST/licenses/"
 
 # Look for libraries next to the programs, never in /usr/local/clamav
 for f in "$DEST"/bin/* "$DEST"/lib/*.12.dylib "$DEST"/lib/*.0.dylib "$DEST"/lib/*.4.dylib; do
-  codesign --remove-signature "$f" 2>/dev/null || true
+  # (No --remove-signature first: older install_name_tool can't edit a
+  # binary whose signature was stripped. Editing invalidates it; we re-sign.)
   while read -r rp; do
     install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || true
   done < <(otool -l "$f" | awk '/LC_RPATH/{getline; getline; print $2}' | sort -u)
