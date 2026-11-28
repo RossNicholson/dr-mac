@@ -49,7 +49,7 @@ fetch "$SRC" "$SRC_SHA256"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-pkgutil --expand-full "$VENDOR/downloads/$PKG" "$WORK/x" >/dev/null
+pkgutil --expand-full "$VENDOR/downloads/$PKG" "$WORK/x" >/dev/null || fail "could not expand $PKG"
 ROOT_P="$WORK/x/clamav-$CLAMAV_VERSION.macos.universal-programs.pkg/Payload/usr/local/clamav"
 ROOT_L="$WORK/x/clamav-$CLAMAV_VERSION.macos.universal-libraries.pkg/Payload/usr/local/clamav"
 [[ -d "$ROOT_P/bin" && -d "$ROOT_L/lib" ]] || fail "unexpected package layout"
@@ -67,7 +67,8 @@ done
 ln -s libclamunrar_iface.12.dylib "$DEST/lib/libclamunrar_iface.dylib"
 cp "$ROOT_P/etc/certs/"* "$DEST/certs/"
 
-tar -xzf "$VENDOR/downloads/$SRC" -C "$WORK" "clamav-$CLAMAV_VERSION/COPYING.txt" "clamav-$CLAMAV_VERSION/COPYING"
+tar -xzf "$VENDOR/downloads/$SRC" -C "$WORK" "clamav-$CLAMAV_VERSION/COPYING.txt" "clamav-$CLAMAV_VERSION/COPYING" \
+  || fail "could not unpack the licence files from $SRC"
 cp "$WORK/clamav-$CLAMAV_VERSION/COPYING.txt" "$DEST/licenses/COPYING.txt"
 cp "$WORK/clamav-$CLAMAV_VERSION/COPYING/"* "$DEST/licenses/"
 
@@ -78,11 +79,19 @@ for f in "$DEST"/bin/* "$DEST"/lib/*.12.dylib "$DEST"/lib/*.0.dylib "$DEST"/lib/
     install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || true
   done < <(otool -l "$f" | awk '/LC_RPATH/{getline; getline; print $2}' | sort -u)
 done
-for f in "$DEST"/bin/*; do install_name_tool -add_rpath "@executable_path/../lib" "$f" 2>/dev/null; done
-for f in "$DEST"/lib/*; do [[ -L "$f" ]] || install_name_tool -add_rpath "@loader_path" "$f" 2>/dev/null; done
+for f in "$DEST"/bin/*; do
+  install_name_tool -add_rpath "@executable_path/../lib" "$f" || fail "could not set the library path in $(basename "$f")"
+done
+for f in "$DEST"/lib/*; do
+  [[ -L "$f" ]] && continue
+  install_name_tool -add_rpath "@loader_path" "$f" || fail "could not set the library path in $(basename "$f")"
+done
 # install_name_tool breaks the arm64 slices' signatures: re-sign ad hoc so the
 # programs run from Vendor/ (the build signs them properly)
-for f in "$DEST"/lib/* "$DEST"/bin/*; do [[ -L "$f" ]] || codesign --force --sign - "$f" 2>/dev/null; done
+for f in "$DEST"/lib/* "$DEST"/bin/*; do
+  [[ -L "$f" ]] && continue
+  codesign --force --sign - "$f" || fail "could not sign $(basename "$f")"
+done
 
 cp "$VENDOR/downloads/$SRC" "$VENDOR/ClamAV-$CLAMAV_VERSION-source.tar.gz"
 echo "$CLAMAV_VERSION" > "$STAMP"
