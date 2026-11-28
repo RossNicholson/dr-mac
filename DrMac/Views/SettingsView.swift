@@ -10,7 +10,7 @@ struct SettingsView: View {
         switch state.settings.driveAction {
         case .ask: "Dr. Mac offers to check USB sticks and external drives when you plug them in. Time Machine drives are left alone."
         case .scan: "Dr. Mac checks USB sticks and external drives as soon as you plug them in. Time Machine drives are left alone."
-        case .nothing: "Drives are only checked when you choose them, or in full scans if that's on below."
+        case .nothing: "Drives are only checked when you choose them, or in full scans while that's on below."
         }
     }
 
@@ -68,7 +68,7 @@ struct SettingsView: View {
                 }
             })
             SettingToggle(title: "Full scans include connected drives",
-                          detail: "Also check external drives that are plugged in when a full scan starts. Big drives can make it take much longer. Time Machine drives are always left out.",
+                          detail: "Full scans also check every external drive plugged in when they start. Big drives make them take much longer: turn this off to scan just the Mac. Time Machine drives are always left out.",
                           isOn: $settings.fullScanIncludesDrives)
 
             // Scanning

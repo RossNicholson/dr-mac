@@ -49,7 +49,9 @@ struct ScanChoices: View {
                 state.section = .scan
                 state.scan.start(.quick)
             }
-            ScanCard(title: "Full scan", detail: "Your home folder, apps and libraries: everything you and your apps can change. Can take an hour or more.",
+            ScanCard(title: "Full scan", detail: state.settings.fullScanIncludesDrives
+                     ? "Your home folder, apps and libraries, plus any external drives plugged in. Can take an hour or more."
+                     : "Your home folder, apps and libraries: everything you and your apps can change. Can take an hour or more.",
                      fill: AppColors.butter, last: state.history.lastFullScan) {
                 state.section = .scan
                 state.scan.start(.full)

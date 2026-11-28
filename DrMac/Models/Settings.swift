@@ -25,7 +25,7 @@ final class AppSettings {
         scheduleHour = defaults.object(forKey: "scheduleHour") as? Int ?? 12
         exclusions = defaults.stringArray(forKey: "exclusions") ?? []
         driveAction = DriveAction(rawValue: defaults.string(forKey: "driveAction") ?? "") ?? .ask
-        fullScanIncludesDrives = defaults.bool(forKey: "fullScanIncludesDrives")
+        fullScanIncludesDrives = defaults.object(forKey: "fullScanIncludesDrives") as? Bool ?? true
         ignoredDrives = defaults.stringArray(forKey: "ignoredDrives") ?? []
     }
 
