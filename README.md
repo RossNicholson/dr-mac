@@ -12,6 +12,7 @@ A friendly Mac app for [ClamAV](https://www.clamav.net), the open-source antivir
 - **Full scan:** your home folder, apps and libraries.
 - **Scan anything:** drop files or folders on the window or the Dock icon, or right-click in Finder and choose **Services > Scan with Dr. Mac**.
 - **Watch new files:** every new file in Downloads and Desktop (or folders you pick) is checked as soon as it has finished downloading.
+- **External drives:** plug in a USB stick or external drive and Dr. Mac offers to check it (or checks it straight away, if you prefer). Full scans can include connected drives too. Time Machine drives are left alone.
 - **Quarantine:** threats are moved somewhere they can't run. You can put a file back, and trust it so it's never flagged again, or delete it for good.
 - **Scheduled scans:** daily or weekly, quick or full. If your Mac was asleep, the scan runs the next time it can.
 - **Always-current definitions:** Dr. Mac downloads ClamAV's latest signatures from ClamAV's own servers every few hours, and tells you if updates stop getting through.

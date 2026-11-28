@@ -6,6 +6,14 @@ struct SettingsView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
+    private var driveDetail: String {
+        switch state.settings.driveAction {
+        case .ask: "Dr. Mac offers to check USB sticks and external drives when you plug them in. Time Machine drives are left alone."
+        case .scan: "Dr. Mac checks USB sticks and external drives as soon as you plug them in. Time Machine drives are left alone."
+        case .nothing: "Drives are only checked when you choose them, or in full scans if that's on below."
+        }
+    }
+
     var body: some View {
         @Bindable var settings = state.settings
         Screen {
@@ -41,6 +49,27 @@ struct SettingsView: View {
                     }
                 }
             })
+
+            // Drives
+            SettingCard(title: "When a drive is connected",
+                        detail: driveDetail, below: {
+                VStack(alignment: .leading, spacing: 10) {
+                    PillPicker(selection: $settings.driveAction, options: DriveAction.allCases, track: AppColors.ground) { $0.label }
+                    if !settings.ignoredDrives.isEmpty {
+                        Button {
+                            settings.ignoredDrives = []
+                        } label: {
+                            Label("Ask again about \(settings.ignoredDrives.count == 1 ? "the drive" : "\(settings.ignoredDrives.count) drives") you said not to", systemImage: "arrow.uturn.backward")
+                                .font(.mono(10.5, weight: .medium))
+                                .foregroundStyle(AppColors.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            })
+            SettingToggle(title: "Full scans include connected drives",
+                          detail: "Also check external drives that are plugged in when a full scan starts. Big drives can make it take much longer. Time Machine drives are always left out.",
+                          isOn: $settings.fullScanIncludesDrives)
 
             // Scanning
             SectionLabel(text: "Scanning")

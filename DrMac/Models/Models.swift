@@ -465,8 +465,29 @@ final class Scheduler {
 // MARK: - Notifications
 
 enum Notifier {
+    static let driveCategory = "drive"
+    static let scanAction = "scan"
+    static let ignoreAction = "ignore"
+
     static func requestPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        let center = UNUserNotificationCenter.current()
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: driveCategory, actions: [
+                UNNotificationAction(identifier: scanAction, title: "Scan", options: []),
+                UNNotificationAction(identifier: ignoreAction, title: "Don't ask for this drive", options: []),
+            ], intentIdentifiers: []),
+        ])
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// "t7ssd connected: check it?" with Scan and Don't ask buttons
+    static func driveConnected(_ drive: ExternalDrive) {
+        let content = UNMutableNotificationContent()
+        content.title = "Check \(drive.name) for threats?"
+        content.body = "Dr. Mac can scan the drive you just connected."
+        content.categoryIdentifier = driveCategory
+        content.userInfo = ["drive": drive.id]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "drive-\(drive.id)", content: content, trigger: nil))
     }
 
     static func threats(_ detections: [Detection], source: String) {

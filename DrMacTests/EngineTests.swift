@@ -116,6 +116,17 @@ final class ParsingTests: XCTestCase {
         XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/.com.google.Chrome.a1B2c3", ignoring: []))
     }
 
+    func testDrivesLeaveOutTheMacAndBackups() throws {
+        let drives = Drives.connected()
+        XCTAssertFalse(drives.contains { $0.path == "/" || $0.path.hasPrefix("/System") })
+        XCTAssertFalse(drives.contains { Drives.isTimeMachine($0.path) })
+        XCTAssertNil(Drives.describe(URL(fileURLWithPath: "/")))
+        // A folder that looks like a Time Machine disk
+        let root = try tempFolder()
+        try Data().write(to: root.appendingPathComponent("backup_manifest.plist"))
+        XCTAssertTrue(Drives.isTimeMachine(root.path))
+    }
+
     func testOverLimitIsTooBigNotAThreat() {
         XCTAssertEqual(Verdict.parse("/a/big.dmg: Heuristics.Limits.Exceeded.MaxFileSize FOUND"), .tooBig)
         XCTAssertEqual(Verdict.parse("/a/x.zip: Heuristics.Limits.Exceeded.MaxScanSize FOUND"), .tooBig)

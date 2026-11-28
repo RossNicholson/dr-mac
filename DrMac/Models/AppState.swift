@@ -83,6 +83,9 @@ final class AppState {
     var section: AppSection = .home
     /// Files sent from Finder or dropped while another scan was running
     var queuedPaths: [String] = []
+    /// Drives plugged in that Dr. Mac offered to check
+    var offeredDrives: [ExternalDrive] = []
+    @ObservationIgnored private let driveWatcher = DriveWatcher()
     /// The scan they're waiting on (its start time). When it ends they start
     /// by themselves; otherwise they wait on screen for "Scan now"
     @ObservationIgnored var queuedAfter: Date?
@@ -129,7 +132,8 @@ final class AppState {
         definitions.onReady = { [weak self] in self?.applySettings() }
         scan.context = { [weak self] in
             guard let self else { return ScanContext() }
-            return ScanContext(skip: self.skipPaths) { [weak self] found in
+            let drives = self.settings.fullScanIncludesDrives ? Drives.connected().map(\.path) : []
+            return ScanContext(skip: self.skipPaths, extraFullRoots: drives) { [weak self] found in
                 await self?.handle(found) ?? found
             }
         }
@@ -174,12 +178,15 @@ final class AppState {
     /// Starts everything that runs in the background
     func startServices() {
         Task { await daemon.cleanUpStale() }
+        driveWatcher.start(connected: { [weak self] in self?.driveConnected($0) },
+                           ejected: { [weak self] path in self?.offeredDrives.removeAll { $0.path == path } })
         definitions.startAutomaticUpdates()
         scheduler.start()
         applySettings()
     }
 
     func stopServices() {
+        driveWatcher.stop()
         protection.stop()
         let daemon = self.daemon
         let done = DispatchSemaphore(value: 0)
@@ -323,5 +330,40 @@ enum Permissions {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+// MARK: - Drives
+
+extension AppState {
+    func driveConnected(_ drive: ExternalDrive) {
+        guard !settings.ignoredDrives.contains(drive.id) else { return }
+        switch settings.driveAction {
+        case .nothing:
+            return
+        case .scan:
+            scanDropped([drive.path])
+        case .ask:
+            offeredDrives.removeAll { $0.id == drive.id }
+            offeredDrives.append(drive)
+            Notifier.driveConnected(drive)
+        }
+    }
+
+    /// From the card on the Scan screen or the notification's Scan button
+    func scanDrive(id: String) {
+        guard let drive = offeredDrives.first(where: { $0.id == id }) else { return }
+        offeredDrives.removeAll { $0.id == id }
+        scanDropped([drive.path])
+    }
+
+    func dismissDrive(id: String) {
+        offeredDrives.removeAll { $0.id == id }
+    }
+
+    /// "Don't ask for this drive"
+    func ignoreDrive(id: String) {
+        offeredDrives.removeAll { $0.id == id }
+        if !settings.ignoredDrives.contains(id) { settings.ignoredDrives.append(id) }
     }
 }

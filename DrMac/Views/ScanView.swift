@@ -13,6 +13,7 @@ struct ScanView: View {
             }
             switch state.scan.phase {
             case .idle:
+                DriveOffers()
                 QueuedCard()
                 FullDiskAccessBanner()
                 if !state.definitions.isReady {
@@ -36,6 +37,7 @@ struct ScanView: View {
             case .finished(let record):
                 ResultCard(record: record)
                 QueuedCard()
+                DriveOffers()
                 if !record.threats.isEmpty {
                     SectionLabel(text: record.threats.count == 1 ? "What it found" : "What it found (\(record.threats.count))")
                         .padding(.top, 4)
@@ -187,6 +189,48 @@ private struct DropZone: View {
         .background {
             RoundedRectangle(cornerRadius: Radius.window)
                 .strokeBorder(AppColors.hairline, style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
+        }
+    }
+}
+
+/// Drives plugged in that Dr. Mac offered to check
+private struct DriveOffers: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        ForEach(state.offeredDrives) { drive in
+            HStack(spacing: 14) {
+                SymbolTile(symbol: "externaldrive.fill", fill: AppColors.periwinkle, size: 34)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(drive.name) is connected")
+                        .font(.mono(12, weight: .semibold))
+                        .foregroundStyle(AppColors.text)
+                        .lineLimit(1)
+                    Text("Check everything on it for threats? Big drives can take a while.")
+                        .font(.mono(10.5))
+                        .foregroundStyle(AppColors.secondaryText)
+                }
+                Spacer()
+                Menu {
+                    Button("Not now") { state.dismissDrive(id: drive.id) }
+                    Button("Don't ask for this drive") { state.ignoreDrive(id: drive.id) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(AppColors.secondaryText)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Not now, or don't ask for this drive again")
+                GhostButton(title: "Scan", symbol: "play.fill") { state.scanDrive(id: drive.id) }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.window)
+                    .strokeBorder(AppColors.hairline, lineWidth: 2)
+            }
         }
     }
 }

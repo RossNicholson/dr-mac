@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// Owns the main window and the menu bar item. With the menu bar item on,
 /// closing the window keeps Dr. Mac running there (no Dock icon) so it can
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        UNUserNotificationCenter.current().delegate = self
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         #if DEBUG
@@ -42,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         #endif
         state.startServices()
+        #if DEBUG
+        // `-simulateDrive /Volumes/Name`: act as if that drive was just plugged in
+        if let path = UserDefaults.standard.string(forKey: "simulateDrive"),
+           let drive = Drives.describe(URL(fileURLWithPath: path)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [state] in state.driveConnected(drive) }
+        }
+        #endif
         stopCleanlyOnSIGTERM()
         applySettings()
         Notifier.requestPermission()
@@ -205,5 +214,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
         return AppSettings.openAtLogin && ProcessInfo.processInfo.systemUptime < 180
+    }
+}
+
+// MARK: - Notification buttons
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// Show them even while Dr. Mac is in front
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let action = response.actionIdentifier
+        let drive = response.notification.request.content.userInfo["drive"] as? String
+        completionHandler()
+        Task { @MainActor in
+            if let drive {
+                switch action {
+                case Notifier.scanAction:
+                    self.state.scanDrive(id: drive)
+                    self.show(.scan)
+                case Notifier.ignoreAction:
+                    self.state.ignoreDrive(id: drive)
+                case UNNotificationDismissActionIdentifier:
+                    break
+                default:
+                    self.show(.scan)            // the card there offers it again
+                }
+            } else if action == UNNotificationDefaultActionIdentifier {
+                self.show(nil)
+            }
+        }
     }
 }

@@ -24,6 +24,9 @@ final class AppSettings {
         scheduledKind = ScanKind(rawValue: defaults.string(forKey: "scheduledKind") ?? "") ?? .quick
         scheduleHour = defaults.object(forKey: "scheduleHour") as? Int ?? 12
         exclusions = defaults.stringArray(forKey: "exclusions") ?? []
+        driveAction = DriveAction(rawValue: defaults.string(forKey: "driveAction") ?? "") ?? .ask
+        fullScanIncludesDrives = defaults.bool(forKey: "fullScanIncludesDrives")
+        ignoredDrives = defaults.stringArray(forKey: "ignoredDrives") ?? []
     }
 
     static let defaultWatched = ["~/Downloads", "~/Desktop"]
@@ -53,6 +56,13 @@ final class AppSettings {
 
     /// Folders and files every scan leaves out
     var exclusions: [String] { didSet { save(exclusions, "exclusions") } }
+
+    /// What to do when a drive is plugged in
+    var driveAction: DriveAction { didSet { save(driveAction.rawValue, "driveAction") } }
+    /// Full scans also check the drives connected at the time
+    var fullScanIncludesDrives: Bool { didSet { save(fullScanIncludesDrives, "fullScanIncludesDrives") } }
+    /// Drives (by volume UUID) the user said not to ask about
+    var ignoredDrives: [String] { didSet { save(ignoredDrives, "ignoredDrives") } }
 
     var scannerOptions: ScannerOptions {
         ScannerOptions(detectPUA: detectPUA, scanArchives: scanArchives, maxFileSizeMB: maxFileSize.rawValue)
@@ -87,6 +97,19 @@ enum FileSizeLimit: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
     var label: String { rawValue >= 1000 ? "\(rawValue / 1000) GB" : "\(rawValue) MB" }
+}
+
+enum DriveAction: String, CaseIterable, Identifiable {
+    case ask, scan, nothing
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .ask: "Ask"
+        case .scan: "Scan it"
+        case .nothing: "Nothing"
+        }
+    }
 }
 
 enum ScanSchedule: String, CaseIterable, Identifiable {

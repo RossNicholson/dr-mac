@@ -71,8 +71,12 @@ struct FileWalker: Sendable {
 
     /// Time Machine backups and photo/media libraries are huge and hold copies,
     /// not things that run
+    /// A disk's own bookkeeping (Spotlight, file events, versions): private to
+    /// macOS, and nothing that runs lives there
+    private static let volumeBookkeeping = ["/.Spotlight-V100", "/.fseventsd", "/.DocumentRevisions-V100"]
+
     private static func isBundleOfNoInterest(_ path: String) -> Bool {
-        path.hasSuffix(".backupbundle") || path.hasSuffix(".sparsebundle") || path.hasSuffix("/Backups.backupdb")
+        volumeBookkeeping.contains(where: path.hasSuffix) || path.hasSuffix(".backupbundle") || path.hasSuffix(".sparsebundle") || path.hasSuffix("/Backups.backupdb")
             || path.hasSuffix(".photoslibrary/resources") || path.hasSuffix(".photoslibrary/originals")
     }
 

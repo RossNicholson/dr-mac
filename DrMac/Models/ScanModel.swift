@@ -214,9 +214,10 @@ final class ScanModel {
 
     func start(_ kind: ScanKind, paths: [String] = [], scheduled: Bool = false) {
         guard !isRunning else { return }
+        let context = context?() ?? ScanContext()
         let roots: [String] = switch kind {
         case .quick: ScanKind.quickRoots()
-        case .full: ScanKind.fullRoots()
+        case .full: ScanKind.fullRoots() + context.extraFullRoots
         case .custom, .watch: paths.map(FileWalker.normalise)
         }
         guard !roots.isEmpty else { return }
@@ -227,7 +228,6 @@ final class ScanModel {
         progress = .init()
         started = Date()
         phase = .starting(kind)
-        let context = context?() ?? ScanContext()
 
         task = Task { [weak self, daemon] in
             let client: ClamdClient
@@ -357,6 +357,8 @@ final class ScanModel {
 @MainActor
 struct ScanContext {
     var skip: [String] = []
+    /// Added to a full scan (connected drives, when that's turned on)
+    var extraFullRoots: [String] = []
     /// Drops allowed files and quarantines the rest if the user wants that
     var handleThreats: ([Detection]) async -> [Detection] = { $0 }
 }
