@@ -134,6 +134,7 @@ actor ScanDaemon {
     /// Our end of the watchdog's pipe: when Dr. Mac exits for any reason the
     /// system closes it, and the watchdog stops clamd
     private var watchdogPipe: Pipe?
+    private var cleanup: Task<Void, Never>?
     private var options = ScannerOptions()
     private var runningOptions: ScannerOptions?
     private var users = 0
@@ -193,6 +194,8 @@ actor ScanDaemon {
 
     /// Starts clamd (if it isn't running) and waits until it answers
     func start() async throws {
+        // Already loading: wait for that launch rather than racing it
+        if let starting { return try await starting.value }
         if isRunning {
             if client.ping() { return }
             // Running but not answering: usually reloading new definitions,
@@ -205,6 +208,7 @@ actor ScanDaemon {
             }
         }
         if let starting { return try await starting.value }
+        if isRunning, client.ping() { return }
         let task = Task { try await launch() }
         starting = task
         defer { starting = nil }
@@ -212,9 +216,10 @@ actor ScanDaemon {
     }
 
     private func launch() async throws {
+        await cleanup?.value
         guard DefinitionsInfo.read(from: paths.definitions).isComplete else { throw ScannerError.noDefinitions }
         stop()
-        Self.killStale(pidFile: paths.clamdPid)
+        await Self.killStale(pidFile: paths.clamdPid)
         try paths.makeFolders()
         let config = options.clamdConfig(paths: paths)
         try config.write(to: paths.clamdConf, atomically: true, encoding: .utf8)
@@ -341,7 +346,15 @@ actor ScanDaemon {
     /// to another copy of Dr. Mac. Waits until it has gone, because on its way
     /// out clamd deletes its socket and pid file, which would otherwise take
     /// the new clamd's files with them.
-    static func killStale(pidFile: URL) {
+    /// Clears up a clamd an earlier run left behind (crash, force quit), in the
+    /// background; a launch waits for it so they can't trip over each other
+    func cleanUpStale() {
+        guard process == nil, cleanup == nil else { return }
+        let pidFile = paths.clamdPid
+        cleanup = Task.detached(priority: .userInitiated) { await Self.killStale(pidFile: pidFile) }
+    }
+
+    static func killStale(pidFile: URL) async {
         guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -363,7 +376,7 @@ actor ScanDaemon {
         for step in 0..<120 {                                    // up to 6 s, then force it
             if kill(pid, 0) != 0 { break }
             if step == 100 { kill(pid, SIGKILL) }
-            usleep(50_000)
+            try? await Task.sleep(for: .milliseconds(50))
         }
         try? FileManager.default.removeItem(at: pidFile)
     }

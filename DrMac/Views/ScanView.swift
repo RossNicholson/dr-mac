@@ -13,6 +13,7 @@ struct ScanView: View {
             }
             switch state.scan.phase {
             case .idle:
+                QueuedCard()
                 FullDiskAccessBanner()
                 if !state.definitions.isReady {
                     HealthBlock(health: .gettingReady)
@@ -34,6 +35,7 @@ struct ScanView: View {
                 }
             case .finished(let record):
                 ResultCard(record: record)
+                QueuedCard()
                 if !record.threats.isEmpty {
                     SectionLabel(text: record.threats.count == 1 ? "What it found" : "What it found (\(record.threats.count))")
                         .padding(.top, 4)
@@ -46,6 +48,7 @@ struct ScanView: View {
             case .failed(let why):
                 MessageCard(title: "The scan couldn't start", message: why, mood: .worried, fill: AppColors.peach)
                 GhostButton(title: "Back", symbol: "arrow.left") { state.scan.dismiss() }
+                QueuedCard()
             }
         }
     }
@@ -184,6 +187,45 @@ private struct DropZone: View {
         .background {
             RoundedRectangle(cornerRadius: Radius.window)
                 .strokeBorder(AppColors.hairline, style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
+        }
+    }
+}
+
+/// Files sent during a scan that are still waiting (the scan was stopped,
+/// couldn't start, or left threats to decide on first)
+private struct QueuedCard: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        if !state.queuedPaths.isEmpty, !state.scan.isRunning {
+            let n = state.queuedPaths.count
+            HStack(spacing: 14) {
+                Image(systemName: "tray.full")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(AppColors.secondaryText)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Still to check: \(n == 1 ? (state.queuedPaths[0] as NSString).lastPathComponent : "\(n) items")")
+                        .font(.mono(12, weight: .semibold))
+                        .foregroundStyle(AppColors.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("Sent to Dr. Mac while another scan was running.")
+                        .font(.mono(10.5))
+                        .foregroundStyle(AppColors.secondaryText)
+                }
+                Spacer()
+                GhostButton(title: "Forget", symbol: "xmark") {
+                    state.queuedPaths = []
+                    state.queuedAfter = nil
+                }
+                GhostButton(title: "Scan now", symbol: "play.fill") { state.scanQueued() }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.window)
+                    .strokeBorder(AppColors.hairline, lineWidth: 2)
+            }
         }
     }
 }

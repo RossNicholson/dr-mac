@@ -76,9 +76,19 @@ extension AppState {
         if scan.isRunning {
             // Never drop them: they're checked as soon as this scan ends
             queuedPaths += paths.filter { !queuedPaths.contains($0) }
+            queuedAfter = scan.started
         } else {
-            scan.start(.custom, paths: paths)
+            scan.start(.custom, paths: paths + queuedPaths.filter { !paths.contains($0) })
+            queuedPaths = []
         }
+    }
+
+    func scanQueued() {
+        guard !queuedPaths.isEmpty, !scan.isRunning else { return }
+        let paths = queuedPaths
+        queuedPaths = []
+        queuedAfter = nil
+        scan.start(.custom, paths: paths)
     }
 }
 

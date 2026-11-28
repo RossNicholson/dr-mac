@@ -113,6 +113,7 @@ final class ParsingTests: XCTestCase {
         // Hidden files are checked (malware hides droppers that way); Finder's own aren't
         XCTAssertTrue(FolderWatcher.isWorthScanning("/Users/x/Downloads/.agent", ignoring: []))
         XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/._report.pdf", ignoring: []))
+        XCTAssertFalse(FolderWatcher.isWorthScanning("/Users/x/Downloads/.com.google.Chrome.a1B2c3", ignoring: []))
     }
 
     func testOverLimitIsTooBigNotAThreat() {
@@ -131,6 +132,15 @@ final class ParsingTests: XCTestCase {
         var seen = 0
         FileWalker().walk([link.path]) { _, _ in seen += 1; return true }
         XCTAssertEqual(seen, 1)
+
+        // An exclusion written through the link still applies
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("Big"), withIntermediateDirectories: true)
+        try "b".write(to: real.appendingPathComponent("Big/b.txt"), atomically: true, encoding: .utf8)
+        var names: [String] = []
+        FileWalker(skip: [link.appendingPathComponent("Big").path]).walk([link.path]) { path, _ in
+            names.append((path as NSString).lastPathComponent); return true
+        }
+        XCTAssertEqual(names, ["a.txt"])
     }
 
     func testQuarantineRoundTrip() throws {

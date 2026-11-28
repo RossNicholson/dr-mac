@@ -23,7 +23,13 @@ struct FileWalker: Sendable {
     @discardableResult
     func walk(_ roots: [String], visit: (_ path: String, _ size: Int64) -> Bool) -> Int {
         var denied = 0
-        let skipSet = Set(skip.map(Self.normalise))
+        // Each exclusion as written and with links resolved, so one under a
+        // linked folder still matches once the walk follows the link
+        let skipSet = Set(skip.map(Self.normalise).flatMap { path -> [String] in
+            guard let resolved = realpath(path, nil) else { return [path] }
+            defer { free(resolved) }
+            return [path, String(cString: resolved)]
+        })
         for root in roots {
             var root = Self.normalise(root)
             // A root that's a link (Downloads moved to another disk and linked

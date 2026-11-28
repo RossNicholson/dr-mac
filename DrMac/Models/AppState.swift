@@ -83,6 +83,9 @@ final class AppState {
     var section: AppSection = .home
     /// Files sent from Finder or dropped while another scan was running
     var queuedPaths: [String] = []
+    /// The scan they're waiting on (its start time). When it ends they start
+    /// by themselves; otherwise they wait on screen for "Scan now"
+    @ObservationIgnored var queuedAfter: Date?
     var hasFullDiskAccess = Permissions.hasFullDiskAccess()
     private(set) var scannerLoaded = false
     let settings: AppSettings
@@ -130,11 +133,15 @@ final class AppState {
         scan.onFinished = { [weak self] record in
             guard let self else { return }
             self.history.add(record)
-            // Files sent while this scan ran get their turn now
-            if !self.queuedPaths.isEmpty {
-                let paths = self.queuedPaths
-                self.queuedPaths = []
-                self.scan.start(.custom, paths: paths)
+            // Files sent while this scan ran get their turn now, unless the
+            // user stopped it or has threats to decide on first (starting
+            // would replace those results): then they wait for "Scan now"
+            if !self.queuedPaths.isEmpty, self.queuedAfter == record.started {
+                self.queuedAfter = nil
+                if !record.cancelled, record.scannerFailed != true,
+                   !record.threats.contains(where: \.needsAttention) {
+                    self.scanQueued()
+                }
             }
             if record.scheduled || (record.scannerFailed == true && !NSApp.isActive) { Notifier.scanFinished(record) }
             if !record.threats.isEmpty, record.scheduled || !NSApp.isActive {
@@ -163,7 +170,7 @@ final class AppState {
 
     /// Starts everything that runs in the background
     func startServices() {
-        ScanDaemon.killStale(pidFile: paths.clamdPid)
+        Task { await daemon.cleanUpStale() }
         definitions.startAutomaticUpdates()
         scheduler.start()
         applySettings()

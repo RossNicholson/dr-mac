@@ -86,10 +86,16 @@ struct QuarantineStore: Sendable {
         } catch {
             // Without its record the file would be invisible in quarantine and
             // couldn't be put back: undo the move instead
-            if let mode { chmod(payload(item.id).path, mode_t(mode)) }
-            try? fm.moveItem(at: payload(item.id), to: source)
-            try? fm.removeItem(at: itemFolder(item.id))
-            throw QuarantineError.moveFailed(error.localizedDescription)
+            let locked = payload(item.id)
+            if let mode { chmod(locked.path, mode_t(mode)) }
+            if (try? fm.moveItem(at: locked, to: source)) != nil {
+                try? fm.removeItem(at: itemFolder(item.id))
+                throw QuarantineError.moveFailed(error.localizedDescription)
+            }
+            // Couldn't put it back either (disk full?): leave it where it is,
+            // safe, and say where
+            chmod(locked.path, 0o400)
+            throw QuarantineError.moveFailed("\(error.localizedDescription) It's kept at \(locked.path).")
         }
         return item
     }

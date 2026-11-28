@@ -185,6 +185,13 @@ final class DefinitionsModel {
     @ObservationIgnored var autoUpdate: () -> Bool = { true }
     /// The first definitions have arrived: things waiting on them can start
     @ObservationIgnored var onReady: (() -> Void)?
+    @ObservationIgnored private var announcedReady = false
+
+    private func announceIfReady() {
+        guard isReady, !announcedReady else { return }
+        announcedReady = true
+        onReady?()
+    }
     /// How often to ask ClamAV's servers for new definitions. ClamAV publishes
     /// several times a day and asks clients not to check more than once an hour.
     static let interval: TimeInterval = 4 * 3600
@@ -193,6 +200,8 @@ final class DefinitionsModel {
         self.paths = paths
         self.daemon = daemon
         info = DefinitionsInfo.read(from: paths.definitions)
+        // Ready at launch: startServices applies the settings itself
+        announcedReady = info.isComplete
     }
 
     var isReady: Bool { info.isComplete }
@@ -247,10 +256,9 @@ final class DefinitionsModel {
                 lastSuccess = lastCheck
                 UserDefaults.standard.set(lastSuccess, forKey: "definitionsLastSuccess")
             }
-            let wasReady = isReady
             info = DefinitionsInfo.read(from: paths.definitions)
             isUpdating = false
-            if !wasReady, isReady { onReady?() }
+            announceIfReady()
             progress = nil
             fetching = nil
             if report.outcome == .updated { await daemon.reload() }
@@ -260,6 +268,7 @@ final class DefinitionsModel {
     func refresh() {
         guard !demo else { return }
         info = DefinitionsInfo.read(from: paths.definitions)
+        announceIfReady()
     }
 
     /// Sample data for screenshots

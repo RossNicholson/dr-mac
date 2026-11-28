@@ -25,12 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // share one scanner socket and fight over it: hand over and leave
         if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
-            if !pendingOpen.isEmpty, let url = other.bundleURL {
-                NSWorkspace.shared.open(pendingOpen.map { URL(fileURLWithPath: $0) }, withApplicationAt: url,
-                                        configuration: NSWorkspace.OpenConfiguration())
-            }
-            other.activate()
-            exit(0)
+            handOver(to: other)
+            return
         }
 
         NSApp.servicesProvider = self
@@ -64,6 +60,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state.stopServices()
+    }
+
+    /// Passes any files on to the copy that's already running and brings its
+    /// window up (a reopen, which works even when it's only in the menu bar),
+    /// then quits once that's done
+    private func handOver(to other: NSRunningApplication) {
+        guard let url = other.bundleURL else { exit(0) }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        let done: @Sendable (NSRunningApplication?, Error?) -> Void = { _, _ in
+            DispatchQueue.main.async { exit(0) }
+        }
+        if pendingOpen.isEmpty {
+            NSWorkspace.shared.openApplication(at: url, configuration: config, completionHandler: done)
+        } else {
+            NSWorkspace.shared.open(pendingOpen.map { URL(fileURLWithPath: $0) }, withApplicationAt: url,
+                                    configuration: config, completionHandler: done)
+        }
+        // Never linger if Launch Services doesn't answer
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(0) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

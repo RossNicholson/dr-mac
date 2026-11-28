@@ -236,7 +236,7 @@ final class ScanModel {
             } catch {
                 // Only if this is still the current scan (it may have been
                 // cancelled while loading and another started since)
-                if self?.counter === counter {
+                if self?.counter === counter, !counter.isCancelled {
                     self?.phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                 }
                 return
