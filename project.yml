@@ -1,0 +1,111 @@
+name: DrMac
+options:
+  bundleIdPrefix: com.rossnicholson
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "26.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+packages:
+  HouseStyle:
+    url: https://github.com/RossNicholson/mac-house-style
+    from: 1.5.1
+
+targets:
+  DrMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: DrMac
+    dependencies:
+      - package: HouseStyle
+    info:
+      path: DrMac/Info.plist
+      properties:
+        CFBundleName: Dr. Mac
+        CFBundleDisplayName: Dr. Mac
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHighResolutionCapable: true
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: "Dr. Mac © 2026 Ross Nicholson, GPL-2.0-or-later. Scanning engine: ClamAV by Cisco Talos, GPL-2.0."
+        # Files and folders dropped on the Dock icon get scanned
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Anything
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: None
+            LSItemContentTypes: [public.item, public.folder, public.directory]
+        # Finder: right-click > Services > Scan with Dr. Mac
+        NSServices:
+          - NSMenuItem:
+              default: Scan with Dr. Mac
+            NSMessage: scanFiles
+            NSPortName: Dr. Mac
+            NSRequiredContext:
+              NSTextContent: FilePath
+            NSSendTypes: [NSFilenamesPboardType, public.file-url]
+            NSSendFileTypes: [public.item]
+    settings:
+      base:
+        PRODUCT_NAME: Dr. Mac
+        PRODUCT_MODULE_NAME: DrMac
+        PRODUCT_BUNDLE_IDENTIFIER: com.rossnicholson.DrMac
+        CODE_SIGN_ENTITLEMENTS: DrMac/DrMac.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Developer ID Application"
+          DEVELOPMENT_TEAM: "5HQ5V9NP82"
+          ENABLE_HARDENED_RUNTIME: YES
+    postBuildScripts:
+      - name: Bundle ClamAV engine
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          # Fetch + verify the pinned ClamAV release (no-op when already vendored)
+          "$SRCROOT/scripts/vendor-clamav.sh"
+          DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/clamav"
+          mkdir -p "$DEST"
+          rsync -a --delete "$SRCROOT/Vendor/clamav/" "$DEST/"
+          rm -f "$DEST/.version"
+          # ClamAV's programs and libraries are Mach-O, so each needs its own
+          # signature with the hardened runtime. The app is signed after this.
+          if [ "${CODE_SIGNING_ALLOWED:-YES}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+            TS="--timestamp"
+            [ "$EXPANDED_CODE_SIGN_IDENTITY" = "-" ] && TS="--timestamp=none"
+            for f in "$DEST"/lib/*.dylib; do
+              [ -L "$f" ] || codesign --force --options runtime $TS --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$f"
+            done
+            for f in "$DEST"/bin/*; do
+              codesign --force --options runtime $TS --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$f"
+            done
+          fi
+    scheme:
+      testTargets:
+        - DrMacTests
+
+  DrMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: DrMacTests
+    dependencies:
+      - target: DrMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rossnicholson.DrMacTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGNING_ALLOWED: NO
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Dr. Mac.app/Contents/MacOS/Dr. Mac"
+        BUNDLE_LOADER: "$(TEST_HOST)"

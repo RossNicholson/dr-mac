@@ -1,0 +1,119 @@
+import CoreServices
+import Foundation
+
+/// Watches folders (Downloads, Desktop…) for new or changed files and hands
+/// them over once they've stopped changing, so a download is scanned when
+/// it's finished rather than halfway through.
+final class FolderWatcher: @unchecked Sendable {
+    private var stream: FSEventStreamRef?
+    private let queue = DispatchQueue(label: "com.rossnicholson.DrMac.watcher")
+    private var pending: [String: (size: Int64, seen: Date)] = [:]
+    private var settleTimer: DispatchSourceTimer?
+    private let ignore: [String]
+    private let onFiles: @Sendable ([String]) -> Void
+
+    /// Browsers and download tools write to these until the download is done
+    static let partialExtensions: Set<String> = [
+        "download", "crdownload", "part", "partial", "opdownload", "tmp", "dtapart", "aria2", "!ut", "sb-",
+    ]
+
+    init(ignore: [String], onFiles: @escaping @Sendable ([String]) -> Void) {
+        self.ignore = ignore.map(FileWalker.normalise)
+        self.onFiles = onFiles
+    }
+
+    deinit { stop() }
+
+    func start(_ folders: [String]) {
+        stop()
+        let paths = folders.map(FileWalker.normalise).filter { FileManager.default.fileExists(atPath: $0) }
+        guard !paths.isEmpty else { return }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                           retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, flags, _ in
+            guard let info else { return }
+            let watcher = Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue()
+            let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
+            for i in 0..<min(count, paths.count) {
+                watcher.noticed(paths[i], flags: flags[i])
+            }
+        }
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
+                                             | kFSEventStreamCreateFlagNoDefer)
+        guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0, flags) else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+        self.stream = stream
+    }
+
+    func stop() {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+        stream = nil
+        queue.sync {
+            settleTimer?.cancel()
+            settleTimer = nil
+            pending.removeAll()
+        }
+    }
+
+    /// Runs on `queue`
+    private func noticed(_ path: String, flags: FSEventStreamEventFlags) {
+        let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
+        let changed = flags & UInt32(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemModified
+                                     | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemInodeMetaMod) != 0
+        guard isFile, changed, Self.isWorthScanning(path, ignoring: ignore) else { return }
+        pending[path] = (size: -1, seen: Date())
+        armTimer()
+    }
+
+    static func isWorthScanning(_ path: String, ignoring ignore: [String]) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        if name.hasPrefix(".") { return false }            // .DS_Store, ._ files, editors' temp files
+        let ext = (path as NSString).pathExtension.lowercased()
+        if partialExtensions.contains(ext) { return false }
+        // Inside a download bundle (Safari's Name.download/ folder)
+        if path.contains(".download/") || path.contains(".crdownload/") { return false }
+        let normal = FileWalker.normalise(path)
+        return !ignore.contains { normal == $0 || normal.hasPrefix($0 + "/") }
+    }
+
+    private func armTimer() {
+        guard settleTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1.5, repeating: 1.5)
+        timer.setEventHandler { [weak self] in self?.checkSettled() }
+        timer.resume()
+        settleTimer = timer
+    }
+
+    /// A file is ready once its size is the same on two checks in a row
+    private func checkSettled() {
+        var ready: [String] = []
+        for (path, last) in pending {
+            var st = stat()
+            guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                pending[path] = nil       // gone, or not a plain file
+                continue
+            }
+            let size = Int64(st.st_size)
+            if size == last.size, Date().timeIntervalSince(last.seen) >= 1.4 {
+                pending[path] = nil
+                if size > 0 { ready.append(path) }
+            } else if size != last.size {
+                pending[path] = (size: size, seen: Date())
+            } else if Date().timeIntervalSince(last.seen) > 3600 {
+                pending[path] = nil       // still growing after an hour: leave it to a scan
+            }
+        }
+        if pending.isEmpty {
+            settleTimer?.cancel()
+            settleTimer = nil
+        }
+        if !ready.isEmpty { onFiles(ready) }
+    }
+}

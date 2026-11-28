@@ -1,0 +1,13 @@
+build/
+DerivedData/
+*.xcodeproj/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+# Fetched by scripts/vendor-clamav.sh at build time
+Vendor/
+# ExportOptions.plist is committed: CI needs it (no secrets in it)
+
+# Notes for Claude Code: kept on this Mac only, never in the public repo
+CLAUDE.md
+CLAUDE.local.md
